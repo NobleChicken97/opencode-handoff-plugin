@@ -9,12 +9,9 @@ import {
   DEFAULT_MAX_CHARS,
   DEFAULT_PATH,
   OFF_MARKER,
-  fingerprint,
-  needsInjection,
   readOptions,
   resolveHandoffPath,
   wrapHandoff,
-  messageId,
 } from '../dist/handoff.js'
 
 const roots = []
@@ -108,44 +105,29 @@ describe('pure helpers', () => {
     const capped = wrapHandoff('x'.repeat(600), 'H.md', 100)
     assert.match(capped, /truncated at 100 characters; read H\.md/)
   })
-
-  it('decides injection from anchor, hash and history', () => {
-    const hash = fingerprint('a')
-    assert.equal(needsInjection(undefined, ['m1'], hash), true)
-    assert.equal(needsInjection({ anchorMessageId: 'm1', hash }, ['m1', 'm2'], hash), false)
-    assert.equal(needsInjection({ anchorMessageId: 'm1', hash }, ['summary'], hash), true)
-    assert.equal(needsInjection({ anchorMessageId: 'm1', hash }, ['m1'], fingerprint('b')), true)
-    assert.equal(needsInjection({ anchorMessageId: null, hash }, ['m1'], hash), false)
-  })
-
-  it('finds message ids in stored and projected shapes', () => {
-    assert.equal(messageId({ info: { id: 'a' } }), 'a')
-    assert.equal(messageId({ id: 'b' }), 'b')
-    assert.equal(messageId(null), null)
-  })
 })
 
 describe('context hook', () => {
-  it('injects once per session history', async () => {
+  it('injects on every request, so tool continuations keep the handoff', async () => {
     const state = await load(await project('# Handoff\nNext: run the tests.'))
     const first = request('s1', ['m1'])
     await state.hook(first)
     assert.equal(injected(first).length, 1)
     assert.match(injected(first)[0].text, /Next: run the tests\./)
+
+    // A later request in the same session (e.g. after a tool result) builds a
+    // fresh system array: the handoff must be added again.
     const second = request('s1', ['m1', 'm2'])
     await state.hook(second)
-    assert.equal(injected(second).length, 0)
+    assert.equal(injected(second).length, 1)
   })
 
-  it('injects again after the anchored history is replaced', async () => {
+  it('injects again after a compaction replaced the history', async () => {
     const state = await load(await project('# Handoff\nState: mid-flight.'))
     await state.hook(request('s1', ['m1']))
     const compacted = request('s1', ['summary-1'])
     await state.hook(compacted)
     assert.equal(injected(compacted).length, 1)
-    const next = request('s1', ['summary-1', 'm2'])
-    await state.hook(next)
-    assert.equal(injected(next).length, 0)
   })
 
   it('injects again when the file changes', async () => {

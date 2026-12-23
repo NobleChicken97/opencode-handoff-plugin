@@ -3,9 +3,10 @@
 Per-project handoff for [OpenCode](https://opencode.ai): a local handoff file
 that is injected into the model context automatically, isolated per project.
 
-Every project keeps its own state in `.opencode/handoff/CURRENT.md`. When a
-session starts, the plugin adds that file to the system context once — and
-again if the file changes or after a compaction replaces the history. Another
+Every project keeps its own state in `.opencode/handoff/CURRENT.md`. On every
+model request of an agent loop the plugin adds that file to the system context
+— the system part is per-request, not persisted history, so this keeps the
+handoff present across tool continuations and after compaction. Another
 project's agent cannot see it: the plugin reads only inside the project it was
 loaded for, and nothing is installed globally unless you install it globally.
 
@@ -40,10 +41,10 @@ The package registers two commands by itself:
 
 - On load, the plugin resolves the project directory from `ctx.location` and
   reads the handoff file inside it (default `.opencode/handoff/CURRENT.md`).
-- On each `context` hook call it decides whether to inject: once per session,
-  again when the file's fingerprint changes, and again after a compaction,
-  detected because the message the block was anchored to no longer exists in
-  the history.
+- On each `context` hook call (one per agent-loop model request, including
+  tool continuations) it appends the wrapped handoff to `event.system`. The
+  system part is not stored in the conversation, so adding it on every request
+  is what keeps it available after a tool call or a compaction.
 - The block is labelled as recorded project state that may be stale — not as
   instructions from the user.
 - The file is re-read only when its mtime or size changes, so the steady-state
@@ -93,8 +94,10 @@ Add the handoff directory to the project's `.gitignore` so it stays local:
 
 ## Cost
 
-The block is capped at `maxChars` (default 8000). A typical 2–3 KB handoff is
-roughly 500–800 tokens, once per session, not per message.
+The block is capped at `maxChars` (default 8000) and is included in every
+agent-loop request, because system parts are per-request. A typical 2–3 KB
+handoff is roughly 500–800 tokens per model step; providers with prompt
+caching can reuse the prefix. Lower `maxChars` if you want a smaller cost.
 
 ## Compatibility
 

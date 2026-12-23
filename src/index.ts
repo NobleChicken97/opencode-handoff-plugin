@@ -2,9 +2,10 @@
  * Per-project handoff for OpenCode.
  *
  * The handoff is a local, gitignored file (default `.opencode/handoff/CURRENT.md`)
- * written by the `/handoff` command. This plugin injects it into the model
- * context once per session, again when the file changes, and again after a
- * compaction replaced the history the block was anchored to.
+ * written by the `/handoff` command. The `context` hook adds it as a system
+ * part to every agent-loop request (the system part is per-request, not
+ * persisted history), so it stays available across tool continuations and
+ * after compaction. The file is re-read only when its mtime or size changes.
  *
  * Isolation: the plugin instance is loaded per project location and reads only
  * inside that location. It registers no global state and no page outside the
@@ -12,15 +13,7 @@
  */
 import { readFile, stat } from 'node:fs/promises'
 import { Plugin } from '@opencode/plugin'
-import {
-  fingerprint,
-  messageId,
-  needsInjection,
-  readOptions,
-  resolveHandoffPath,
-  wrapHandoff,
-  type InjectionRecord,
-} from './handoff.js'
+import { fingerprint, readOptions, resolveHandoffPath, wrapHandoff } from './handoff.js'
 
 interface CachedFile {
   mtimeMs: number
@@ -102,31 +95,19 @@ export default Plugin.define({
       }
     }
 
-    const records = new Map<string, InjectionRecord>()
-
     await ctx.session.hook('context', async (event) => {
       try {
         const handoff = await current()
         if (!handoff || handoff.text.trim() === '' || handoff.text.includes('<!-- handoff:off -->')) {
-          records.delete(event.sessionID)
           return
         }
-        const ids = (event.messages ?? [])
-          .map(messageId)
-          .filter((id): id is string => id !== null)
-        const first = ids[0] ?? null
-        const record = records.get(event.sessionID)
-        if (!needsInjection(record, ids, handoff.hash)) {
-          if (record && record.anchorMessageId === null && first !== null) {
-            record.anchorMessageId = first
-          }
-          return
-        }
+        // The system part is per-request, not persisted history: it must be
+        // added on every agent-loop request (including tool continuations),
+        // or the model loses the handoff after its first tool call.
         event.system.push({
           type: 'text',
           text: wrapHandoff(handoff.text, options.path, options.maxChars),
         } as (typeof event.system)[number])
-        records.set(event.sessionID, { anchorMessageId: first, hash: handoff.hash })
       } catch {
         // A handoff problem must never break a model request.
       }

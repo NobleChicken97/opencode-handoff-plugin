@@ -74,36 +74,3 @@ export function fingerprint(text: string): string {
   }
   return `${text.length}:${hash >>> 0}`
 }
-
-/** What the session last received. */
-export interface InjectionRecord {
-  anchorMessageId: string | null
-  hash: string
-}
-
-/**
- * Whether the block must be injected for this request.
- *
- * `anchorMessageId` is the first message of the history at injection time, so
- * after a compaction replaced the history the anchor is gone and the handoff
- * is injected again. A changed file fingerprint also triggers re-injection.
- */
-export function needsInjection(
-  record: InjectionRecord | undefined,
-  messageIds: readonly string[],
-  hash: string,
-): boolean {
-  if (!record) return true
-  if (record.hash !== hash) return true
-  if (record.anchorMessageId === null) return false
-  return !messageIds.includes(record.anchorMessageId)
-}
-
-/** Id of a request message, tolerating both stored and projected shapes. */
-export function messageId(message: unknown): string | null {
-  if (typeof message !== 'object' || message === null) return null
-  const value = message as { id?: unknown; info?: { id?: unknown } }
-  if (typeof value.info?.id === 'string') return value.info.id
-  if (typeof value.id === 'string') return value.id
-  return null
-}
