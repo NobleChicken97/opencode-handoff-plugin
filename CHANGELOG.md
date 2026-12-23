@@ -6,6 +6,20 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-12-24
+
+### Changed
+
+- README `Security` section: a cloned repository can ship its own committed
+  handoff that loads automatically; the "not instructions" label reduces but
+  does not prevent prompt injection. It documents reading/removing the file or
+  disabling the plugin for untrusted repositories.
+- `/handoff` now checks the ignore rule first: in a git repository it runs
+  `git check-ignore -q <path>` and adds the handoff directory to `.gitignore`
+  before writing when it is not ignored.
+- Documented that `/handoff-show` is a model call, so its output is not
+  guaranteed byte-for-byte.
+
 ## [0.1.2] - 2026-12-24
 
 ### Fixed
@@ -48,7 +62,8 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   rejected; `<!-- handoff:off -->` disables injection.
 - Unit tests with `node --test`; end-to-end verification steps in `tests/e2e.md`.
 
-[Unreleased]: https://github.com/NobleChicken97/opencode-handoff-plugin/compare/v0.1.2...HEAD
+[Unreleased]: https://github.com/NobleChicken97/opencode-handoff-plugin/compare/v0.1.3...HEAD
+[0.1.3]: https://github.com/NobleChicken97/opencode-handoff-plugin/compare/v0.1.2...v0.1.3
 [0.1.2]: https://github.com/NobleChicken97/opencode-handoff-plugin/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/NobleChicken97/opencode-handoff-plugin/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/NobleChicken97/opencode-handoff-plugin/releases/tag/v0.1.0

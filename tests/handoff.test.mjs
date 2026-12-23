@@ -245,7 +245,11 @@ describe('commands', () => {
     assert.equal(state.prompts[0].delivery, 'steer')
     assert.match(state.prompts[0].text, /focus on the deploy step/)
     assert.match(state.prompts[0].text, /## Next steps/)
+    // The command checks the ignore rule before writing the handoff.
+    assert.match(state.prompts[0].text, /git check-ignore -q \.opencode\/handoff\/CURRENT\.md/)
+    assert.match(state.prompts[0].text, /add `\.opencode\/handoff\/` to `\.gitignore`/)
     assert.match(buildHandoffPrompt('', '.opencode/handoff/CURRENT.md'), /\(none\)/)
+    assert.match(buildHandoffPrompt('', 'docs/notes/HANDOFF.md'), /add `docs\/notes\/`/)
   })
 
   it('/handoff-show embeds the current file, or says there is none', async () => {

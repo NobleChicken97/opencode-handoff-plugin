@@ -35,7 +35,9 @@ Or add it to `opencode.json(c)`:
 The package registers two commands by itself:
 
 - `/handoff [notes]` — write or update this project's handoff from the current session.
-- `/handoff-show` — print the current handoff.
+- `/handoff-show` — ask the model to print the current handoff. It is a model
+  call, so the output is not guaranteed byte-for-byte; read the file directly
+  when exact text matters.
 
 ## How it works
 
@@ -87,6 +89,20 @@ Add the handoff directory to the project's `.gitignore` so it stays local:
 ```gitignore
 .opencode/handoff/
 ```
+
+## Security
+
+The plugin treats the handoff as **untrusted data**, labels it as possibly
+stale project state, and never executes it. It cannot make prompt injection
+impossible, though: a repository you clone can ship its own
+`.opencode/handoff/CURRENT.md`, and if you load this plugin for that project
+the file is added to the model context automatically. Before running OpenCode
+in an unfamiliar repository, read or remove that file, or disable the plugin
+there (`"options": { "disabled": true }` in `opencode.json`).
+
+Symlinks are resolved before the containment check, so a handoff that links to
+a file outside the project is ignored. Absolute and `..` paths in the `path`
+option are rejected.
 
 ## Isolation
 

@@ -31,6 +31,8 @@ interface CachedFile {
 
 /** Instructions for the `/handoff` command: rewrite the handoff from session state. */
 export function buildHandoffPrompt(extra: string, path: string): string {
+  const slash = path.lastIndexOf('/')
+  const ignoreRule = slash > 0 ? `${path.slice(0, slash + 1)}` : path
   return `Update this project's handoff file at \`${path}\`. It is local-only and gitignored, and this plugin adds it to the system context on every agent-loop model request (so it survives tool calls and compaction).
 
 Write it from the current session state, in this exact shape, under 4 KB:
@@ -54,6 +56,7 @@ The exact commands last run and their real results. Never write a claim you did 
 Things that look tempting but are wrong (paths not to touch, unsafe deploys, stale assumptions), each with one line of why.
 
 Rules:
+- Ignore rule first: if this is a git repository, run \`git check-ignore -q ${path}\`. If it is NOT ignored, add \`${ignoreRule}\` to \`.gitignore\` (create the file if needed) before writing the handoff, and say that you did. If this is not a git repository, skip this step.
 - No secrets, credentials, tokens, account IDs, personal data or private URLs. Describe the need instead.
 - Prefer specific file paths, command lines and numbers over prose.
 - If the file appears in git status, stop: the handoff directory must stay gitignored; do not commit it.
