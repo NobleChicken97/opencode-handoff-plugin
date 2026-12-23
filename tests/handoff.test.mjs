@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, it } from 'node:test'
@@ -9,6 +9,8 @@ import {
   DEFAULT_MAX_CHARS,
   DEFAULT_PATH,
   OFF_MARKER,
+  isDisabled,
+  isInside,
   readOptions,
   resolveHandoffPath,
   wrapHandoff,
@@ -98,12 +100,29 @@ describe('pure helpers', () => {
     assert.equal(resolveHandoffPath(root, '.'), null)
   })
 
-  it('wraps the handoff as labelled project state and caps it', () => {
+  it('wraps the handoff as labelled project state and caps it from the middle', () => {
     const wrapped = wrapHandoff('# Handoff\nnext step', 'H.md', 5000)
     assert.match(wrapped, /^PROJECT HANDOFF - auto-loaded for this project only\./)
     assert.match(wrapped, /Source: H\.md\. Update it with \/handoff\./)
-    const capped = wrapHandoff('x'.repeat(600), 'H.md', 100)
-    assert.match(capped, /truncated at 100 characters; read H\.md/)
+    const capped = wrapHandoff(`HEAD ${'x'.repeat(600)} TAIL-DO-NOT`, 'H.md', 200)
+    assert.match(capped, /characters omitted; read H\.md/)
+    assert.match(capped, /HEAD/)
+    // The tail, where "Do not" warnings live, must survive truncation.
+    assert.match(capped, /TAIL-DO-NOT/)
+  })
+
+  it('treats the off marker as a directive only on the first non-empty line', () => {
+    assert.equal(isDisabled(`${OFF_MARKER}\n# Handoff\nhidden`), true)
+    assert.equal(isDisabled(`\n\n${OFF_MARKER}\n# Handoff`), true)
+    assert.equal(isDisabled(`# Handoff\nNote: this file mentions ${OFF_MARKER} in prose.`), false)
+    const hash = resolveHandoffPath('/tmp/p', '.opencode/handoff/CURRENT.md')
+    assert.equal(hash, '/tmp/p/.opencode/handoff/CURRENT.md')
+  })
+
+  it('checks containment on resolved paths', () => {
+    assert.equal(isInside('/tmp/project', '/tmp/project/.opencode/handoff/CURRENT.md'), true)
+    assert.equal(isInside('/tmp/project', '/tmp/project-secret/file'), false)
+    assert.equal(isInside('/tmp/project', '/etc/passwd'), false)
   })
 })
 
@@ -151,13 +170,37 @@ describe('context hook', () => {
     assert.equal(injected(child).length, 1)
   })
 
-  it('does nothing without a file, with an empty file, or with the off marker', async () => {
-    for (const content of [undefined, '  \n', `# Handoff\n${OFF_MARKER}\n`]) {
+  it('does nothing without a file, with an empty file, or with the off directive', async () => {
+    for (const content of [undefined, '  \n', `${OFF_MARKER}\n# Handoff\n`]) {
       const state = await load(await project(content))
       const event = request('s1', ['m1'])
       await state.hook(event)
       assert.equal(injected(event).length, 0)
     }
+  })
+
+  it('still injects a handoff that merely mentions the off marker in prose', async () => {
+    const state = await load(
+      await project(`# Handoff\nNote: add ${OFF_MARKER} at the top to pause this.`),
+    )
+    const event = request('s1', ['m1'])
+    await state.hook(event)
+    assert.equal(injected(event).length, 1)
+  })
+
+  it('refuses a handoff that is a symlink outside the project', async () => {
+    const outside = await mkdtemp(join(tmpdir(), 'handoff-outside-'))
+    roots.push(outside)
+    const secret = join(outside, 'secret.md')
+    await writeFile(secret, '# Handoff\nOUTSIDE SECRET')
+    const root = await project()
+    await mkdir(join(root, '.opencode', 'handoff'), { recursive: true })
+    await symlink(secret, join(root, '.opencode', 'handoff', 'CURRENT.md'))
+    const state = await load(root)
+    const event = request('s1', ['m1'])
+    await state.hook(event)
+    assert.equal(injected(event).length, 0)
+    assert.doesNotMatch(JSON.stringify(event.system), /OUTSIDE SECRET/)
   })
 
   it('never reads another project', async () => {

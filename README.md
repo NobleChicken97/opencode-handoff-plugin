@@ -49,8 +49,13 @@ The package registers two commands by itself:
   instructions from the user.
 - The file is re-read only when its mtime or size changes, so the steady-state
   cost is one `stat` per model request.
-- If the file is missing, empty, or contains `<!-- handoff:off -->`, nothing is
-  injected.
+- If the file is missing, empty, or its **first non-empty line** is exactly
+  `<!-- handoff:off -->`, nothing is injected. Mentioning the marker in prose
+  does not switch the handoff off.
+- When a handoff is longer than `maxChars`, the middle is omitted and both the
+  beginning and the end are kept, so trailing "Do not" warnings survive.
+- Symlinks are resolved before the containment check: a handoff that links to
+  a file outside the project is ignored, not injected.
 
 ## Configuration
 
@@ -102,7 +107,8 @@ caching can reuse the prefix. Lower `maxChars` if you want a smaller cost.
 ## Compatibility
 
 Built and tested against OpenCode 2.4.2 with `@opencode/plugin` 2.6.7 (V2
-plugin API). Requires Node 18+.
+plugin API) as a type-only dev dependency; the published package has no
+runtime dependencies. Requires Node 18+.
 
 ## Development
 

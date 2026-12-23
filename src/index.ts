@@ -8,23 +8,30 @@
  * after compaction. The file is re-read only when its mtime or size changes.
  *
  * Isolation: the plugin instance is loaded per project location and reads only
- * inside that location. It registers no global state and no page outside the
- * project is ever read.
+ * inside that location. Symlinks are followed before the containment check, so
+ * a handoff that links to a file outside the project is never injected.
  */
-import { readFile, stat } from 'node:fs/promises'
-import { Plugin } from '@opencode/plugin'
-import { fingerprint, readOptions, resolveHandoffPath, wrapHandoff } from './handoff.js'
+import { readFile, realpath, stat } from 'node:fs/promises'
+import { resolve } from 'node:path'
+import type { Plugin as OpenCodePlugin } from '@opencode/plugin'
+import {
+  DEFAULT_PATH,
+  isDisabled,
+  isInside,
+  readOptions,
+  resolveHandoffPath,
+  wrapHandoff,
+} from './handoff.js'
 
 interface CachedFile {
   mtimeMs: number
   size: number
   text: string
-  hash: string
 }
 
 /** Instructions for the `/handoff` command: rewrite the handoff from session state. */
 export function buildHandoffPrompt(extra: string, path: string): string {
-  return `Update this project's handoff file at \`${path}\`. It is local-only and gitignored, and this plugin injects it into the model context once per session and again after a compaction.
+  return `Update this project's handoff file at \`${path}\`. It is local-only and gitignored, and this plugin adds it to the system context on every agent-loop model request (so it survives tool calls and compaction).
 
 Write it from the current session state, in this exact shape, under 4 KB:
 
@@ -69,7 +76,7 @@ export function buildShowPrompt(path: string, content: string | null): string {
   ].join('\n')
 }
 
-export default Plugin.define({
+const plugin: OpenCodePlugin.Plugin = {
   id: 'handoff',
   async setup(ctx) {
     const options = readOptions(ctx.options)
@@ -81,13 +88,28 @@ export default Plugin.define({
     if (!resolved) return
     const file: string = resolved
 
+    // The real project root, used to confine the real (symlink-resolved) file.
+    let realRoot: string
+    try {
+      realRoot = await realpath(projectDirectory)
+    } catch {
+      realRoot = resolve(projectDirectory)
+    }
+
     let cache: CachedFile | null = null
     async function current(): Promise<CachedFile | null> {
       try {
-        const info = await stat(file)
+        // Follow symlinks first: a handoff that is a link to a file outside the
+        // project must not be injected, even though the link path is inside.
+        const realFile = await realpath(file)
+        if (!isInside(realRoot, realFile)) {
+          cache = null
+          return null
+        }
+        const info = await stat(realFile)
         if (cache && cache.mtimeMs === info.mtimeMs && cache.size === info.size) return cache
-        const text = await readFile(file, 'utf8')
-        cache = { mtimeMs: info.mtimeMs, size: info.size, text, hash: fingerprint(text) }
+        const text = await readFile(realFile, 'utf8')
+        cache = { mtimeMs: info.mtimeMs, size: info.size, text }
         return cache
       } catch {
         cache = null
@@ -98,7 +120,7 @@ export default Plugin.define({
     await ctx.session.hook('context', async (event) => {
       try {
         const handoff = await current()
-        if (!handoff || handoff.text.trim() === '' || handoff.text.includes('<!-- handoff:off -->')) {
+        if (!handoff || handoff.text.trim() === '' || isDisabled(handoff.text)) {
           return
         }
         // The system part is per-request, not persisted history: it must be
@@ -134,16 +156,11 @@ export default Plugin.define({
       editor.add({
         name: 'handoff-show',
         description: 'Print the current project handoff',
-        execute: async ({ sessionID, prompt, delivery }) => {
-          let content: string | null = null
-          try {
-            content = await readFile(file, 'utf8')
-          } catch {
-            content = null
-          }
+        execute: async ({ sessionID, delivery }) => {
+          const handoff = await current()
           const next = {
             sessionID,
-            text: buildShowPrompt(options.path, content),
+            text: buildShowPrompt(options.path, handoff ? handoff.text : null),
             delivery,
           } as Parameters<typeof ctx.session.prompt>[0]
           await ctx.session.prompt(next)
@@ -151,6 +168,9 @@ export default Plugin.define({
       })
     })
   },
-})
+}
+
+export default plugin
 
 export * from './handoff.js'
+export { DEFAULT_PATH }

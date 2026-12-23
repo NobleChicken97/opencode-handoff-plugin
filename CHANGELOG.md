@@ -6,6 +6,27 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-24
+
+### Fixed
+
+- Symlink isolation: the handoff's real path is resolved and must stay inside
+  the project, so a symlink to a file outside the project is ignored instead of
+  injected.
+- The `/handoff` prompt now describes injection on every agent-loop request
+  (it still said once per session).
+- The off directive is only honoured as the first non-empty line, so mentioning
+  `<!-- handoff:off -->` in prose no longer disables the handoff.
+- Truncation omits the middle and keeps both ends, so trailing "Do not"
+  warnings survive.
+- GitHub installs work: `prepare` builds `dist/` on install from a git URL.
+
+### Changed
+
+- `@opencode/plugin` is now a type-only dev dependency; the published package
+  has no runtime dependencies (removes the 16 transitive audit findings).
+- Removed the unused fingerprint/hash bookkeeping.
+
 ## [0.1.1] - 2026-12-24
 
 ### Fixed
@@ -27,6 +48,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   rejected; `<!-- handoff:off -->` disables injection.
 - Unit tests with `node --test`; end-to-end verification steps in `tests/e2e.md`.
 
-[Unreleased]: https://github.com/NobleChicken97/opencode-handoff-plugin/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/NobleChicken97/opencode-handoff-plugin/compare/v0.1.2...HEAD
+[0.1.2]: https://github.com/NobleChicken97/opencode-handoff-plugin/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/NobleChicken97/opencode-handoff-plugin/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/NobleChicken97/opencode-handoff-plugin/releases/tag/v0.1.0
