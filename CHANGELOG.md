@@ -6,6 +6,12 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- CI pins OpenCode `2.6.7` in the fake-model e2e matrix alongside `2.4.2` and
+  `latest`, so 2.6.7 stays covered when `latest` moves on. Verified locally on
+  Linux 2.6.7: fake-model 11/11 scenarios and commands 3/3 pass.
+
 ## [0.2.4] - 2026-12-25
 
 ### Added
