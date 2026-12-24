@@ -8,6 +8,9 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Publish workflow: the GitHub Packages job now has `needs: publish`, so the
+  mirror only publishes after the primary npmjs publish succeeds and can never
+  get ahead of it.
 - CI pins OpenCode `2.6.7` in the fake-model e2e matrix alongside `2.4.2` and
   `latest`, so 2.6.7 stays covered when `latest` moves on. Verified locally on
   Linux 2.6.7: fake-model 11/11 scenarios and commands 3/3 pass.

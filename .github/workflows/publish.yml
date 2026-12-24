@@ -14,6 +14,9 @@ permissions:
 
 jobs:
   publish-github-packages:
+    # Run only after the npmjs publish succeeds, so the GitHub Packages mirror
+    # can never get ahead of the primary npm package.
+    needs: publish
     runs-on: ubuntu-latest
     permissions:
       contents: read
