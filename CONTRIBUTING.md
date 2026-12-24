@@ -5,7 +5,7 @@ plugin is small and dependency-free; keep changes small and verifiable.
 
 ## Development setup
 
-- Node.js 18 or newer (CI runs 20 and 22).
+- Node.js 20 or newer (CI runs 20 and 22).
 - No runtime dependencies. `@opencode/plugin` is a type-only dev dependency.
 
 ```sh
@@ -14,7 +14,7 @@ npm test
 ```
 
 `npm test` runs `npm run build` (strict `tsc`, `src/` → `dist/`) and then
-`node --test tests/*.test.mjs`: 18 unit tests against the built `dist/`, using
+`node --test tests/*.test.mjs`: 34 unit tests against the built `dist/`, using
 a fake plugin context. No OpenCode install or model is needed. `dist/` and
 `node_modules/` are gitignored; do not commit them.
 
@@ -26,55 +26,119 @@ a fake plugin context. No OpenCode install or model is needed. `dist/` and
 - Match the existing formatting: 2-space indent, single quotes, no
   semicolons.
 - Pure, I/O-free helpers live in `src/handoff.ts` (option parsing, path
-  containment, wrapping and truncation, the off marker, prompt builders). Keep
-  them exported and unit-testable in `tests/handoff.test.mjs`. Plugin wiring,
-  filesystem reads and OpenCode hooks live in `src/index.ts`.
+  containment, wrapping and truncation, the off marker, secret scanning, git
+  seams, staleness notes, prompt builders). Keep them exported and
+  unit-testable in `tests/handoff.test.mjs`. Plugin wiring, filesystem reads
+  and OpenCode hooks live in `src/index.ts`.
 - Keep `@opencode/plugin` a **type-only** dev dependency (`import type`); the
   published package must keep zero runtime dependencies.
 - Tests are plain ESM `.mjs` files using `node:test` and
   `node:assert/strict`. No test framework dependency.
 - For helper changes add cases to `tests/handoff.test.mjs`; for wiring,
-  command registration or injection-policy changes, run the e2e suites too.
+  command registration or injection-policy changes, run the deterministic
+  fake-model e2e suite too.
 
 ## End-to-end tests
 
-The e2e suites drive a real `opencode` binary (2.4.2 at the time of writing)
-against the built `dist/` in throwaway projects under the OS temp directory.
-They need:
-
-- `opencode` on `PATH` with a model configured;
-- a built `dist/` (`npm run build`, also done by `npm test`).
-
 ```sh
-npm run e2e   # node tests/e2e.mjs && node tests/e2e-commands.mjs
+npm run e2e            # node tests/e2e-fake-model.mjs (deterministic, default)
+npm run e2e:commands   # node tests/e2e-commands.mjs (opencode serve API)
+npm run e2e:real       # node tests/e2e.mjs (real model, optional)
+npm run e2e:all        # all three, in that order
 ```
 
-| Script | What it checks |
-| --- | --- |
-| [`tests/e2e.mjs`](tests/e2e.mjs) | 8 scenarios through `opencode run`: empty project (parent + subagent), handoff present (parent + subagent), survival across a tool call, symlink escape, the off directive, a prose mention of the marker, `maxChars` head-and-tail truncation, cross-project isolation. |
-| [`tests/e2e-commands.mjs`](tests/e2e-commands.mjs) | Starts `opencode serve`: `GET /api/command` lists `/handoff` and `/handoff-show`, and `POST /api/session/:id/command` runs each plugin `execute` handler. 3 checks. |
+### Deterministic fake-model suite (`npm run e2e`)
 
-The e2e suites are not part of CI: GitHub Actions has no OpenCode install or
-model. Run them locally when a change touches plugin wiring, command
-registration, hooks or the injection policy. [`tests/e2e.md`](tests/e2e.md)
-also has a short manual TUI checklist.
+[`tests/e2e-fake-model.mjs`](tests/e2e-fake-model.mjs) needs `opencode` on
+`PATH` (tested with 2.4.2) and a built `dist/` (`npm run build`, also done by
+`npm test`), but **no model, API key or network**. It starts
+[`tests/fake-model-server.mjs`](tests/fake-model-server.mjs), a dependency-free
+OpenAI-compatible `POST /v1/chat/completions` server, and configures each
+throwaway project with a custom provider pointing at it:
+
+```jsonc
+{
+  "providers": {
+    "fake": {
+      "name": "Fake OpenAI-compatible provider",
+      "package": "@opencode/ai/providers/openai-compatible",
+      "settings": { "baseURL": "http://127.0.0.1:<port>/v1", "apiKey": "test-key" },
+      "models": { "fake-model": { "name": "Fake model", "capabilities": { "tools": true } } }
+    }
+  },
+  "model": "fake/fake-model",
+  "plugins": ["<absolute path to this repository>"]
+}
+```
+
+OpenCode runs with an isolated home/config directory, so your own global
+plugins, providers, MCP servers and credentials do not affect the results.
+The server records every request body and scripts a deterministic reply from
+markers in the last user message (plain text by default, `read tasks.js` for
+`TOOLTEST`, a `subagent` call for `SUBAGENTTEST`). The suite asserts on the
+recorded system context, not on model prose: 9 scenarios covering the handoff
+in every agent-loop request (initial and after a tool result), the handoff in
+subagent child sessions, `maxChars` head-and-tail truncation, cross-project
+isolation (with and without the plugin), the git-tracked skip warning, the
+`STALE:` note after HEAD moves, the secret scan warning without leaking the
+token, the off directive vs a prose mention, and the symlink-escape skip.
+
+When the host cannot create a symlink (Windows without symlink privileges and
+no WSL fallback), that scenario prints `skipped (reason)` instead of `ok` and
+the summary reports `N skipped`; the exit code stays 0 if nothing failed.
+
+### Command-dispatch suite (`npm run e2e:commands`)
+
+[`tests/e2e-commands.mjs`](tests/e2e-commands.mjs) starts a real
+`opencode serve` with the same fake provider and an isolated home, then
+verifies through the HTTP API that `GET /api/command` lists `/handoff` and
+`/handoff-show` and that `POST /api/session/:id/command` runs each plugin
+`execute` handler. Each command gets its own fresh session so a prior command
+or model/tool history cannot interfere (3 checks).
+
+### Real-model suite (`npm run e2e:real`)
+
+[`tests/e2e.mjs`](tests/e2e.mjs) is the optional manual/staging suite. It
+needs an `opencode` install with a model configured and makes real model
+calls. It checks 8 scenarios through `opencode run`: empty project (parent +
+subagent), handoff present (parent + subagent), survival across a tool call,
+symlink escape, the off directive, a prose mention of the marker, `maxChars`
+head-and-tail truncation, and cross-project isolation. The symlink scenario
+uses the same explicit-skip reporting as the deterministic suite.
+
+### CI
+
+GitHub Actions runs:
+
+- `npm test` and `npm pack --dry-run` on Node 20 and 22;
+- `npm run e2e` (the deterministic fake-model suite) on Node 20 and 22 with
+  `@opencode/cli@2.4.2` and `@opencode/cli@latest`, installed with
+  `npm install --global @opencode/cli@<version>` on `ubuntu-latest`;
+- the real-model suite is not run in CI (there is no configured model).
+
+[`tests/e2e.md`](tests/e2e.md) also has a short manual TUI checklist.
 
 ### Windows / WSL note
 
 When the repository lives on a WSL filesystem and Windows `opencode` is on
 `PATH`, `npm run e2e` fails because `cmd.exe` (which npm uses for scripts on
-Windows) cannot start in a `\\wsl.localhost\...` UNC working directory. Map
-the WSL share to a drive and run the scripts from there:
+Windows) cannot start in a `\\wsl.localhost\...` UNC working directory. Map the
+WSL share to a **single-letter** drive visible to Windows processes and run
+the scripts from there:
 
 ```powershell
-New-PSDrive -Name TS -PSProvider FileSystem -Root "\\wsl.localhost\Ubuntu" -Scope Global
-Set-Location "TS:\root\projects\opencode-handoff-plugin"
-node tests/e2e.mjs
-node tests/e2e-commands.mjs
+net use X: "\\wsl.localhost\Ubuntu"
+Set-Location X:\root\projects\opencode-handoff-plugin
+node tests/e2e-fake-model.mjs
 ```
 
 Adjust the path to your checkout and use Windows Node so it finds the Windows
-`opencode` on `PATH`.
+`opencode` on `PATH`. Use a single-letter drive: a multi-letter PowerShell
+drive such as `TS:` makes the plugin path `TS:/...`, which OpenCode parses as
+a `ts:` package URL instead of a local directory (and `New-PSDrive` does not
+create a drive letter visible to child Windows processes unless run in the
+same process). The fake-model suite spawns OpenCode asynchronously so its
+in-process fake server can answer model requests.
 
 ## Commits, versioning and changelog
 
@@ -98,15 +162,17 @@ This project follows
 ## Pull requests
 
 - One logical change per pull request, with a Conventional Commit title.
-- `npm test` must pass; run the e2e suites when plugin wiring, commands,
-  hooks or option handling change.
+- `npm test` must pass; run `npm run e2e` (the deterministic fake-model suite)
+  and `npm run e2e:commands` when plugin wiring, commands, hooks or option
+  handling change. Run `npm run e2e:real` only when you have a configured model.
 - Update `README.md` and `CHANGELOG.md` (`Unreleased`) when behaviour,
   options, commands or compatibility change.
 
 ## Releasing (maintainers)
 
 1. Confirm `main` is green: CI runs `npm test` and `npm pack --dry-run` on
-   Node 20 and 22.
+   Node 20 and 22, and the fake-model e2e suite against OpenCode 2.4.2 and
+   latest on Node 20 and 22.
 2. Bump the version in `package.json` (SemVer; while `0.x`, minor for
    features and patch for fixes) and keep the `version` fields in
    `package-lock.json` in sync — `npm version X.Y.Z --no-git-tag-version`

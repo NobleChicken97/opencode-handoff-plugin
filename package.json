@@ -1,6 +1,6 @@
 {
   "name": "opencode-handoff-plugin",
-  "version": "0.1.4",
+  "version": "0.2.0",
   "description": "Per-project handoff for OpenCode: a local handoff file injected into the model context automatically, isolated per project.",
   "type": "module",
   "license": "MIT",
@@ -21,7 +21,10 @@
     "prepublishOnly": "npm run build",
     "prepare": "npm run build",
     "prepack": "npm run build",
-    "e2e": "node tests/e2e.mjs && node tests/e2e-commands.mjs"
+    "e2e": "node tests/e2e-fake-model.mjs",
+    "e2e:commands": "node tests/e2e-commands.mjs",
+    "e2e:real": "node tests/e2e.mjs",
+    "e2e:all": "node tests/e2e-fake-model.mjs && node tests/e2e-commands.mjs && node tests/e2e.mjs"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
@@ -36,6 +39,6 @@
     "ai-agents"
   ],
   "engines": {
-    "node": ">=18"
+    "node": ">=20"
   }
 }

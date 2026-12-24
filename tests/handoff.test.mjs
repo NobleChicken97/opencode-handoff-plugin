@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -9,10 +10,16 @@ import {
   DEFAULT_MAX_CHARS,
   DEFAULT_PATH,
   OFF_MARKER,
+  findSecrets,
   isDisabled,
   isInside,
+  isTracked,
+  parseRecordedCommit,
   readOptions,
   resolveHandoffPath,
+  resolveHead,
+  scanSecrets,
+  stalenessNote,
   wrapHandoff,
 } from '../dist/handoff.js'
 
@@ -72,6 +79,37 @@ function request(sessionID, ids) {
 }
 
 const injected = (event) => event.system.filter((part) => part.text?.includes('PROJECT HANDOFF'))
+
+let gitAvailable = true
+try {
+  execFileSync('git', ['--version'], { stdio: 'ignore' })
+} catch {
+  gitAvailable = false
+}
+
+function git(cwd, args) {
+  return execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
+}
+
+function initGit(root) {
+  git(root, ['init'])
+  git(root, ['config', 'user.email', 'handoff-test@example.com'])
+  git(root, ['config', 'user.name', 'Handoff Test'])
+  git(root, ['config', 'commit.gpgsign', 'false'])
+}
+
+async function captureWarnings(fn) {
+  const original = console.warn
+  const warnings = []
+  console.warn = (...args) => {
+    warnings.push(args.map(String).join(' '))
+  }
+  try {
+    await fn(warnings)
+  } finally {
+    console.warn = original
+  }
+}
 
 describe('pure helpers', () => {
   it('reads options with safe defaults', () => {
@@ -277,5 +315,282 @@ describe('commands', () => {
     assert.ok(text.includes(`${SHOW_BEGIN}\n# Handoff\nbody\n\n${SHOW_END}`))
     assert.match(text, /notes\/H\.md/)
     assert.doesNotMatch(text, /code block/)
+  })
+})
+
+describe('trust features: pure helpers', () => {
+  it('uses git only as an argument array and treats non-zero exit as untracked', async () => {
+    const calls = []
+    const tracked = await isTracked('/tmp/p', '.opencode/handoff/CURRENT.md', async (cwd, args) => {
+      calls.push({ cwd, args: [...args] })
+      return { code: 0, stdout: '.opencode/handoff/CURRENT.md\n' }
+    })
+    assert.equal(tracked, true)
+    assert.deepEqual(calls, [
+      {
+        cwd: '/tmp/p',
+        args: ['ls-files', '--error-unmatch', '--', '.opencode/handoff/CURRENT.md'],
+      },
+    ])
+    assert.equal(await isTracked('/tmp/p', 'x', async () => ({ code: 1, stdout: '' })), false)
+    assert.equal(await isTracked('/tmp/p', 'x', async () => ({ code: null, stdout: '' })), false)
+    assert.equal(
+      await isTracked('/tmp/p', 'x', async () => {
+        throw new Error('git missing')
+      }),
+      false,
+    )
+  })
+
+  it('resolves a short HEAD hash only from a valid successful git result', async () => {
+    const calls = []
+    const head = await resolveHead('/tmp/p', async (cwd, args) => {
+      calls.push({ cwd, args: [...args] })
+      return { code: 0, stdout: 'abc1234\n' }
+    })
+    assert.equal(head, 'abc1234')
+    assert.deepEqual(calls, [{ cwd: '/tmp/p', args: ['rev-parse', '--short', 'HEAD'] }])
+    assert.equal(await resolveHead('/tmp/p', async () => ({ code: 0, stdout: 'ABC1234\n' })), 'abc1234')
+    assert.equal(await resolveHead('/tmp/p', async () => ({ code: 128, stdout: '' })), null)
+    assert.equal(await resolveHead('/tmp/p', async () => ({ code: 0, stdout: 'not-a-hash' })), null)
+    assert.equal(
+      await resolveHead('/tmp/p', async () => {
+        throw new Error('not a repo')
+      }),
+      null,
+    )
+  })
+
+  it('parses a recorded Commit line tolerantly', () => {
+    assert.equal(parseRecordedCommit('# Handoff\n## State\nCommit: abc1234\n- done'), 'abc1234')
+    assert.equal(parseRecordedCommit('# Handoff\n## State\n- Commit: ABC1234\n'), 'abc1234')
+    assert.equal(parseRecordedCommit('- Commit: `abc1234`'), 'abc1234')
+    assert.equal(parseRecordedCommit('# Handoff\nCommitment: abc1234'), null)
+    assert.equal(parseRecordedCommit('# Handoff\nno commit recorded'), null)
+  })
+
+  it('builds a staleness note only when hashes differ', () => {
+    assert.equal(stalenessNote('abc1234', 'abc1234'), null)
+    assert.equal(stalenessNote('abc1234', 'abc1234567890abcdef'), null)
+    assert.equal(stalenessNote('abc1234567890abcdef', 'abc1234'), null)
+    assert.equal(stalenessNote(null, 'def5678'), null)
+    assert.equal(stalenessNote('abc1234', null), null)
+    assert.equal(stalenessNote('', ''), null)
+    assert.equal(
+      stalenessNote('abc1234', 'def5678'),
+      'STALE: written at commit abc1234; HEAD is now def5678 — re-check before trusting the state above.',
+    )
+  })
+
+  it('places an optional note inside the wrapped handoff before the Source line', () => {
+    const wrapped = wrapHandoff('# Handoff\nbody', 'H.md', 5000, 'STALE: note')
+    assert.match(wrapped, /body\n\nSTALE: note\n\nSource: H\.md\./)
+    assert.equal(
+      wrapHandoff('# Handoff\nbody', 'H.md', 5000, null),
+      wrapHandoff('# Handoff\nbody', 'H.md', 5000),
+    )
+  })
+
+  it('tells /handoff which commit hash to record, or that there is none', () => {
+    const withHead = buildHandoffPrompt('', '.opencode/handoff/CURRENT.md', 'abc1234')
+    assert.match(withHead, /Commit: abc1234/)
+    assert.match(withHead, /## State/)
+    const withoutHead = buildHandoffPrompt('', '.opencode/handoff/CURRENT.md')
+    assert.match(withoutHead, /no commits yet/)
+    assert.doesNotMatch(withoutHead, /Commit: [0-9a-f]{4,}/)
+  })
+
+  it('flags each documented secret shape with a masked hint only', () => {
+    const googleKey = `AIza${'SyA1234567890abcdefghijklmnopqrstuvwxyz'.slice(0, 35)}`
+    assert.equal(googleKey.length, 39)
+    const cases = [
+      ['pem-private-key', '-----BEGIN RSA PRIVATE KEY-----'],
+      ['aws-access-key-id', 'AKIAIOSFODNN7EXAMPLE'],
+      ['aws-access-key-id', 'ASIAIOSFODNN7EXAMPLE'],
+      ['github-token', 'ghp_1234567890abcdefghijklmnopqrstuvwxyz'],
+      ['github-token', 'gho_1234567890abcdefghijklmnopqrstuvwxyz'],
+      ['github-token', 'ghu_1234567890abcdefghijklmnopqrstuvwxyz'],
+      ['github-token', 'ghs_1234567890abcdefghijklmnopqrstuvwxyz'],
+      ['github-token', 'ghr_1234567890abcdefghijklmnopqrstuvwxyz'],
+      ['github-token', 'github_pat_11ABCDEFG0123456789abcd'],
+      ['npm-token', 'npm_1234567890abcdefghijklmnopqrstuvwxyz'],
+      ['openai-anthropic-key', 'sk-proj-abcdefghijklmnopqrstuvwxyz0123456789'],
+      ['openai-anthropic-key', 'sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123'],
+      ['slack-token', 'xoxb-1234567890-1234567890-abcdefghij'],
+      ['google-api-key', googleKey],
+      ['jwt', 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.signature1234567890'],
+    ]
+    for (const [kind, sample] of cases) {
+      const text = `before\n${sample}\nafter`
+      assert.ok(scanSecrets(text).includes(kind), `${kind} should be detected`)
+      const findings = findSecrets(text)
+      const finding = findings.find((item) => item.kind === kind)
+      assert.ok(finding, `${kind} should produce a finding`)
+      assert.equal(finding.hint, `${sample.slice(0, 4)}…`)
+      const serialized = JSON.stringify(findings)
+      assert.ok(!serialized.includes(sample), `${kind} raw value must not leak into findings`)
+      assert.ok(!serialized.includes(sample.slice(0, 8)), `${kind} hint must stay masked`)
+    }
+    assert.deepEqual(scanSecrets('nothing secret here'), [])
+  })
+
+  it('does not flag ordinary prose or lookalike words', () => {
+    const prose = [
+      '# Handoff',
+      'Risk-assessment and task-force notes; sk-learn experiments; skill-based routing.',
+      'Short lookalikes: AKIA1234, ghp_short, npm_short, xoxb-short, AIzaShort.',
+      'Math: eyJshort.value.here is not a JWT.',
+      'Commit: abc1234',
+    ].join('\n')
+    assert.deepEqual(scanSecrets(prose), [])
+    assert.deepEqual(findSecrets(prose), [])
+  })
+})
+
+describe('tracked skip', () => {
+  it('skips and warns once per change when git tracks the handoff', { skip: !gitAvailable }, async () => {
+    const root = await project('# Handoff\nTRACKED-BODY\nNext: x')
+    initGit(root)
+    git(root, ['add', '-f', '.opencode/handoff/CURRENT.md'])
+    const state = await load(root)
+    const first = request('s1', ['m1'])
+    await captureWarnings(async (warnings) => {
+      await state.hook(first)
+      assert.equal(injected(first).length, 0)
+      assert.doesNotMatch(JSON.stringify(first.system), /TRACKED-BODY/)
+      assert.equal(warnings.length, 1)
+      assert.equal(
+        warnings[0],
+        '[opencode-handoff] skipped: the handoff file is tracked by git (.opencode/handoff/CURRENT.md); keep it local and gitignored',
+      )
+      const second = request('s1', ['m1', 'm2'])
+      await state.hook(second)
+      assert.equal(injected(second).length, 0)
+      assert.equal(warnings.length, 1)
+    })
+  })
+
+  it('still injects an untracked handoff inside a git repository', { skip: !gitAvailable }, async () => {
+    const root = await project('# Handoff\nUNTRACKED-BODY')
+    initGit(root)
+    await writeFile(join(root, '.gitignore'), '.opencode/handoff/\n')
+    const state = await load(root)
+    const event = request('s1', ['m1'])
+    await captureWarnings(async (warnings) => {
+      await state.hook(event)
+      assert.equal(injected(event).length, 1)
+      assert.match(injected(event)[0].text, /UNTRACKED-BODY/)
+      assert.equal(warnings.length, 0)
+    })
+  })
+
+  it('injects in a directory that is not a git repository', async () => {
+    const state = await load(await project('# Handoff\nNOT-A-REPO'))
+    const event = request('s1', ['m1'])
+    await state.hook(event)
+    assert.equal(injected(event).length, 1)
+    assert.match(injected(event)[0].text, /NOT-A-REPO/)
+  })
+})
+
+describe('staleness note', () => {
+  it('annotates the injected handoff when HEAD moved since the recorded commit', { skip: !gitAvailable }, async () => {
+    const root = await project()
+    initGit(root)
+    await writeFile(join(root, 'README.md'), 'x\n')
+    git(root, ['add', 'README.md'])
+    git(root, ['commit', '-m', 'first'])
+    const first = git(root, ['rev-parse', '--short', 'HEAD'])
+    await mkdir(join(root, '.opencode', 'handoff'), { recursive: true })
+    await writeFile(
+      join(root, '.opencode', 'handoff', 'CURRENT.md'),
+      `# Handoff\n## State\n- Commit: ${first}\nState body\n`,
+    )
+    git(root, ['commit', '--allow-empty', '-m', 'second'])
+    const head = git(root, ['rev-parse', '--short', 'HEAD'])
+    assert.notEqual(first, head)
+    const state = await load(root)
+    const event = request('s1', ['m1'])
+    await state.hook(event)
+    assert.equal(injected(event).length, 1)
+    const text = injected(event)[0].text
+    assert.ok(
+      text.includes(
+        `STALE: written at commit ${first}; HEAD is now ${head} — re-check before trusting the state above.`,
+      ),
+    )
+    assert.ok(text.indexOf('STALE:') < text.indexOf('Source:'))
+  })
+
+  it('adds no note when the recorded commit matches HEAD', { skip: !gitAvailable }, async () => {
+    const root = await project()
+    initGit(root)
+    await writeFile(join(root, 'README.md'), 'x\n')
+    git(root, ['add', 'README.md'])
+    git(root, ['commit', '-m', 'first'])
+    const head = git(root, ['rev-parse', '--short', 'HEAD'])
+    await mkdir(join(root, '.opencode', 'handoff'), { recursive: true })
+    await writeFile(
+      join(root, '.opencode', 'handoff', 'CURRENT.md'),
+      `# Handoff\nCommit: ${head}\nSame state\n`,
+    )
+    const state = await load(root)
+    const event = request('s1', ['m1'])
+    await state.hook(event)
+    assert.equal(injected(event).length, 1)
+    assert.doesNotMatch(injected(event)[0].text, /STALE:/)
+    assert.match(injected(event)[0].text, /Same state/)
+  })
+
+  it('/handoff records the current HEAD short hash in its prompt', { skip: !gitAvailable }, async () => {
+    const root = await project()
+    initGit(root)
+    await writeFile(join(root, 'README.md'), 'x\n')
+    git(root, ['add', 'README.md'])
+    git(root, ['commit', '-m', 'first'])
+    const head = git(root, ['rev-parse', '--short', 'HEAD'])
+    const state = await load(root)
+    await state.commands.find((command) => command.name === 'handoff').execute({
+      sessionID: 's1',
+      prompt: { text: '' },
+      delivery: 'steer',
+    })
+    assert.match(state.prompts[0].text, new RegExp(`Commit: ${head}`))
+    assert.match(state.prompts[0].text, /## State/)
+  })
+})
+
+describe('secret scan hook', () => {
+  it('skips injection and warns once without echoing the secret', async () => {
+    const secret = 'ghp_1234567890abcdefghijklmnopqrstuvwxyz'
+    const state = await load(await project(`# Handoff\nUse ${secret} to call the API.\nSECRET-BODY`))
+    const first = request('s1', ['m1'])
+    await captureWarnings(async (warnings) => {
+      await state.hook(first)
+      assert.equal(injected(first).length, 0)
+      assert.doesNotMatch(JSON.stringify(first.system), /SECRET-BODY/)
+      assert.doesNotMatch(JSON.stringify(first.system), /ghp_/)
+      assert.equal(warnings.length, 1)
+      assert.match(warnings[0], /skipped: possible secret/)
+      assert.match(warnings[0], /github-token: ghp_…/)
+      assert.ok(!warnings[0].includes(secret))
+      assert.ok(!warnings[0].includes(secret.slice(0, 12)))
+      const second = request('s1', ['m1', 'm2'])
+      await state.hook(second)
+      assert.equal(injected(second).length, 0)
+      assert.equal(warnings.length, 1)
+    })
+  })
+
+  it('skips a handoff with a private key block without throwing', async () => {
+    const state = await load(await project('# Handoff\n-----BEGIN PRIVATE KEY-----\nabc\n'))
+    const event = request('s1', ['m1'])
+    await captureWarnings(async (warnings) => {
+      await state.hook(event)
+      assert.equal(injected(event).length, 0)
+      assert.equal(warnings.length, 1)
+      assert.match(warnings[0], /pem-private-key: ----…/)
+      assert.doesNotMatch(warnings[0], /BEGIN PRIVATE KEY/)
+    })
   })
 })

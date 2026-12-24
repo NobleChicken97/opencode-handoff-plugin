@@ -21,3 +21,25 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm pack --dry-run
+
+  e2e-fake-model:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [20, 22]
+        opencode: ['2.4.2', 'latest']
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Install OpenCode CLI (${{ matrix.opencode }})
+        run: npm install --global @opencode/cli@${{ matrix.opencode }}
+      - name: Check OpenCode CLI version
+        run: opencode --version
+      - name: Run deterministic fake-model e2e
+        run: npm run e2e

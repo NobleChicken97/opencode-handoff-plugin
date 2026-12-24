@@ -22,7 +22,7 @@ loaded for, and nothing is installed globally unless you install it globally.
 
 - **Project-local** — the handoff path is resolved inside the project the
   plugin was loaded for; another project's file cannot be read.
-- **Zero runtime dependencies** — Node 18+ built-ins only; `@opencode/plugin`
+- **Zero runtime dependencies** — Node 20+ built-ins only; `@opencode/plugin`
   is a type-only dev dependency.
 - **Works with subagents** — every session, parent or subagent, gets its own
   injection.
@@ -32,6 +32,15 @@ loaded for, and nothing is installed globally unless you install it globally.
   handoff that links outside the project is ignored, not injected.
 - **Local-only** — the handoff is a gitignored file; `/handoff` checks and
   adds the ignore rule before it writes in a git repository.
+- **Skips tracked handoffs** — if git tracks the handoff file, nothing is
+  injected and a warning is logged once per change. A committed handoff in a
+  cloned repository therefore does not load.
+- **Staleness warning** — `/handoff` asks the agent to record
+  `Commit: <short-hash>` in `## State`; injection appends a `STALE:` note when
+  HEAD has moved since that commit.
+- **Secret safety net** — before injecting, the raw file is scanned for common
+  secret shapes and private keys; a match skips injection and logs the kind
+  with a masked hint, never the value. Best effort, not a guarantee.
 
 ## Quick start
 
@@ -109,7 +118,7 @@ The package registers two plugin slash commands:
 
 | Command | What it does |
 | --- | --- |
-| `/handoff [notes]` | Sends a handoff-writing prompt to the agent in the current session; the agent writes or updates `.opencode/handoff/CURRENT.md`. In a git repository it first runs `git check-ignore -q <path>` and, if the handoff is not ignored, adds the handoff directory to `.gitignore` before writing. |
+| `/handoff [notes]` | Sends a handoff-writing prompt to the agent in the current session; the agent writes or updates `.opencode/handoff/CURRENT.md`. In a git repository it first runs `git check-ignore -q <path>` and, if the handoff is not ignored, adds the handoff directory to `.gitignore` before writing. It also resolves the current HEAD short hash and asks the agent to write `Commit: <short-hash>` in `## State` (or state that there is no git HEAD) so later injection can warn when the commit has moved. |
 | `/handoff-show` | Prints the current handoff. It is a model call, not local output: plugin command `execute` handlers return `Promise<void>` and OpenCode 2.4.2 has no server-plugin API that renders user-visible output locally, so the plugin asks the model to echo the file between `<<<OPENCODE-HANDOFF-BEGIN>>>` and `<<<OPENCODE-HANDOFF-END>>>`. The output is not guaranteed byte-for-byte; read the file directly when exact text matters. |
 
 Both commands dispatch along OpenCode's `session.command` path: in the TUI, and
@@ -134,6 +143,21 @@ the server API, or edit the handoff file directly.
 - If the file is missing, empty, or its **first non-empty line** is exactly
   `<!-- handoff:off -->`, nothing is injected. Mentioning the marker in prose
   does not switch the handoff off.
+- Before injecting, the plugin runs `git ls-files --error-unmatch -- <path>`
+  in the project directory (as an argument array, never through a shell). A
+  tracked file is **not** injected and a warning is logged once per change:
+  `[opencode-handoff] skipped: the handoff file is tracked by git (<path>); keep it local and gitignored`.
+  A non-zero exit (untracked, not a git repository, or git missing) proceeds
+  as untracked. The check is memoized briefly by file mtime/size and HEAD so
+  git is not spawned on every request.
+- The raw handoff is then scanned for common secret shapes (see
+  [Secret scan](#secret-scan)); a match skips injection and logs the kind with
+  a masked hint, never the value.
+- Parsing a recorded `Commit: <short-hash>` line and comparing it with the
+  current HEAD short hash adds a staleness note before the `Source:` line when
+  they differ: `STALE: written at commit <old>; HEAD is now <new> — re-check before trusting the state above.`
+  When the file has no `Commit:` line, or the project is not a git repository
+  (or has no commits), no note is added. `/handoff-show` is unaffected.
 - When a handoff is longer than `maxChars`, the middle is omitted and both the
   beginning and the end are kept, so trailing "Do not" warnings survive.
 - Symlinks are resolved before the containment check: a handoff that links to
@@ -172,16 +196,45 @@ set `disabled` to `true`.
 ## Security
 
 The plugin treats the handoff as **untrusted data**, labels it as possibly
-stale project state, and never executes it. It cannot make prompt injection
-impossible, though: a repository you clone can ship its own
-`.opencode/handoff/CURRENT.md`, and if you load this plugin for that project
-the file is added to the model context automatically. Before running OpenCode
-in an unfamiliar repository, read or remove that file, or disable the plugin
-there (`"options": { "disabled": true }` in `opencode.json`).
+stale project state, and never executes it. A handoff file that is tracked by
+git is never injected, and the skip is logged once per change; that closes the
+committed-file route, so a cloned repository cannot ship its own committed
+`.opencode/handoff/CURRENT.md` into your model context. Prompt injection is
+still not impossible in general: an untracked handoff dropped into a project
+by other means would load automatically. Before running OpenCode in an
+unfamiliar repository, read or remove that file, or disable the plugin there
+(`"options": { "disabled": true }` in `opencode.json`).
 
 Symlinks are resolved before the containment check, so a handoff that links to
 a file outside the project is ignored. Absolute and `..` paths in the `path`
 option are rejected.
+
+### Secret scan
+
+Before injecting, the plugin scans the raw handoff text for common secret
+shapes, conservatively and with no entropy scanning or external calls. It is a
+**best-effort safety net, not a guarantee**: it can miss secret formats it does
+not know and can produce false positives on long lookalike strings.
+
+It catches:
+
+- PEM private key blocks: `-----BEGIN [A-Z ]*PRIVATE KEY-----`
+- AWS access key IDs: `AKIA` or `ASIA` plus 16 uppercase alphanumerics
+- GitHub tokens: `ghp_`, `gho_`, `ghu_`, `ghs_`, `ghr_` plus 36 alphanumerics,
+  or `github_pat_` plus 22+ alphanumerics/underscores
+- npm tokens: `npm_` plus 36 alphanumerics
+- OpenAI/Anthropic-style keys: `sk-` plus 20+ `[A-Za-z0-9_-]` characters,
+  including `sk-ant-...`
+- Slack tokens: `xox[baprs]-` followed by 10+ token characters
+- Google API keys: `AIza` plus 35 `[0-9A-Za-z_-]` characters
+- JWTs: `eyJ` plus three dot-separated base64url segments of 10+ characters
+
+If any pattern matches, the whole handoff is skipped (nothing from it is
+injected) and a warning names the pattern kind(s) with only a masked hint
+(first 4 characters plus `…`), never the full value. The scan runs on every
+changed file, so expect one warning per file change. To resume injection,
+write the note elsewhere, remove the token, or put `<!-- handoff:off -->` as
+the first non-empty line to pause the plugin for this project.
 
 ## Isolation
 
@@ -190,8 +243,10 @@ option are rejected.
 - A symlink whose real target is outside the project is ignored.
 - The plugin holds no global state. If you install it globally it still reads
   only the project you are in.
-- The handoff file is local and gitignored; it should never contain secrets,
-  credentials or personal data. `/handoff` instructs the agent to keep it clean.
+- The handoff file is local and gitignored; a tracked file is skipped with a
+  logged warning. It should never contain secrets, credentials or personal
+  data: `/handoff` instructs the agent to keep it clean, and the best-effort
+  [secret scan](#secret-scan) skips obvious ones before injection.
 
 ## Cost
 
@@ -204,7 +259,11 @@ caching can reuse the prefix. Lower `maxChars` if you want a smaller cost.
 
 Built and tested against OpenCode 2.4.2 with `@opencode/plugin` 2.6.7 (V2
 plugin API) as a type-only dev dependency; the published package has no
-runtime dependencies. Requires Node 18+.
+runtime dependencies. Requires Node 20+ (CI runs Node 20 and 22).
+
+CI installs `@opencode/cli@2.4.2` and `@opencode/cli@latest` on Node 20 and 22
+and runs the deterministic fake-model suite against both; see
+[Tests](#tests) below.
 
 ## Development
 
@@ -219,21 +278,40 @@ release conventions, and the Windows/WSL note for the e2e suites.
 
 | Command | What it runs |
 | --- | --- |
-| `npm test` | Builds `dist/` with `tsc`, then runs the 18 unit tests (`node --test tests/*.test.mjs`) with a fake plugin context. No OpenCode install or model is needed; CI runs it on Node 20 and 22. |
-| `npm run e2e` | `node tests/e2e.mjs` then `node tests/e2e-commands.mjs`. Needs `opencode` on `PATH` (tested with 2.4.2) and a configured model; not run in CI. |
+| `npm test` | Builds `dist/` with `tsc`, then runs the 34 unit tests (`node --test tests/*.test.mjs`) with a fake plugin context. No OpenCode install or model is needed; tracked-skip and staleness tests use temporary git repositories (skipped only if `git` is unavailable). CI runs it on Node 20 and 22. |
+| `npm run e2e` | `node tests/e2e-fake-model.mjs`: the deterministic suite. Needs `opencode` on `PATH` and a built `dist/`, but no model or API key — a local fake OpenAI-compatible server records every request. CI runs it on Node 20/22 against OpenCode 2.4.2 and latest. |
+| `npm run e2e:commands` | `node tests/e2e-commands.mjs`: starts `opencode serve` with a fake model provider and checks command registration and dispatch through the HTTP API (3 checks). |
+| `npm run e2e:real` | `node tests/e2e.mjs`: the optional real-model suite (8 scenarios); needs a configured model and makes real model calls. |
+| `npm run e2e:all` | Runs the fake-model suite, the commands suite and the real-model suite in that order. |
 | `npm run build` | Type-checks and compiles `src/` to `dist/` with strict `tsc`. |
 | `npm pack --dry-run` | Prints the files that would be published. |
 
-`tests/e2e.mjs` drives a real `opencode` binary against the built package in
-throwaway projects: empty project (parent + subagent), handoff present (parent
-+ subagent), survival across a tool call, symlink escape, the off directive, a
-prose mention of the marker, `maxChars` head-and-tail truncation, and
-cross-project isolation (8 scenarios). `tests/e2e-commands.mjs` starts
-`opencode serve` and verifies through the HTTP API that `/handoff` and
-`/handoff-show` are listed by `GET /api/command` and that
-`POST /api/session/:id/command` runs their plugin `execute` handlers (3 checks).
-Manual steps, including an optional TUI check, are in
-[`tests/e2e.md`](tests/e2e.md).
+### Tests
+
+`tests/e2e-fake-model.mjs` (`npm run e2e`) starts
+[`tests/fake-model-server.mjs`](tests/fake-model-server.mjs), a dependency-free
+OpenAI-compatible `POST /v1/chat/completions` server, and configures each
+throwaway project with a custom provider pointing at it. It drives
+`opencode run --standalone --auto` with an isolated home directory and asserts
+on the **recorded requests**, not on model prose: the handoff is present in
+every agent-loop request (initial and after a tool result), child subagent
+requests include it, `maxChars` keeps head and tail markers, other projects
+record zero handoff mentions, a git-tracked handoff is skipped with a warning,
+a moved HEAD adds the `STALE:` note, a fake token skips injection with a masked
+warning and never logs the value, the off directive only works as the first
+non-empty line (prose mentions still inject), and a symlink outside the project
+is ignored (9 scenarios). When the host cannot create a symlink the scenario is
+reported as `skipped`, not `ok`.
+
+`tests/e2e.mjs` (`npm run e2e:real`) is the optional manual real-model suite:
+empty project (parent + subagent), handoff present (parent + subagent),
+survival across a tool call, symlink escape, the off directive, a prose mention
+of the marker, `maxChars` head-and-tail truncation, and cross-project isolation
+(8 scenarios). `tests/e2e-commands.mjs` starts `opencode serve` and verifies
+through the HTTP API that `/handoff` and `/handoff-show` are listed by
+`GET /api/command` and that `POST /api/session/:id/command` runs their plugin
+`execute` handlers (3 checks), each in its own fresh session. Manual steps,
+including an optional TUI check, are in [`tests/e2e.md`](tests/e2e.md).
 
 ## License
 
