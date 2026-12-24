@@ -3,7 +3,7 @@
   "version": "0.1.4",
   "description": "Per-project handoff for OpenCode: a local handoff file injected into the model context automatically, isolated per project.",
   "type": "module",
-  "license": "SEE LICENSE IN LICENSE",
+  "license": "MIT",
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
