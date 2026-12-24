@@ -197,7 +197,9 @@ This project follows
    (package settings → Publishing access → Trusted Publishing: GitHub Actions,
    repository `NobleChicken97/opencode-handoff-plugin`, workflow `publish.yml`).
    Manual fallback only if trusted publishing is unavailable: `npm publish`
-   from a clean checkout (`prepublishOnly` builds `dist/`).
+   from a clean checkout (`prepublishOnly` builds `dist/`). The same tag also
+   publishes a scoped mirror (`@noblechicken97/opencode-handoff-plugin`) to
+   GitHub Packages with `GITHUB_TOKEN` (`packages: write`).
 8. Create the GitHub Release from the tag, using the changelog section as the
    release notes.
 

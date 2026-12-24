@@ -6,6 +6,17 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.2.4] - 2026-12-25
+
+### Added
+
+- GitHub Packages mirror: the Publish workflow now also publishes the scoped
+  `@noblechicken97/opencode-handoff-plugin` package to
+  `https://npm.pkg.github.com` (via `GITHUB_TOKEN` with `packages: write`) on
+  every `v*` tag, alongside the unscoped npmjs publish. README documents the
+  authenticated install (`read:packages` token required even for public
+  packages).
+
 ## [0.2.3] - 2026-12-24
 
 ### Added
@@ -205,7 +216,8 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   rejected; `<!-- handoff:off -->` disables injection.
 - Unit tests with `node --test`; end-to-end verification steps in `tests/e2e.md`.
 
-[Unreleased]: https://github.com/NobleChicken97/opencode-handoff-plugin/compare/v0.2.3...HEAD
+[Unreleased]: https://github.com/NobleChicken97/opencode-handoff-plugin/compare/v0.2.4...HEAD
+[0.2.4]: https://github.com/NobleChicken97/opencode-handoff-plugin/compare/v0.2.3...v0.2.4
 [0.2.3]: https://github.com/NobleChicken97/opencode-handoff-plugin/compare/v0.2.2...v0.2.3
 [0.2.2]: https://github.com/NobleChicken97/opencode-handoff-plugin/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/NobleChicken97/opencode-handoff-plugin/compare/v0.2.0...v0.2.1

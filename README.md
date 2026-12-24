@@ -64,6 +64,19 @@ From GitHub (builds `dist/` on install):
 opencode plugin add github:NobleChicken97/opencode-handoff-plugin
 ```
 
+From GitHub Packages (a scoped mirror, `@noblechicken97/opencode-handoff-plugin`,
+published alongside the npm package). GitHub Packages requires authentication
+even though the package is public, so configure a token with `read:packages`:
+
+```sh
+npm config set @noblechicken97:registry https://npm.pkg.github.com
+npm login --registry=https://npm.pkg.github.com   # GitHub username + PAT (read:packages)
+npm install @noblechicken97/opencode-handoff-plugin
+```
+
+Prefer the unscoped npm package unless your setup already uses GitHub Packages;
+the mirror exists for environments that source packages from GitHub only.
+
 Or install with npm and add it to `opencode.json(c)`:
 
 ```sh
