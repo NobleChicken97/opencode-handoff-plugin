@@ -133,9 +133,14 @@ npm install
 npm test
 ```
 
-`npm test` builds with `tsc` and runs the unit tests with `node --test`. An
-optional end-to-end check with a real OpenCode binary lives in
-[`tests/e2e.md`](tests/e2e.md).
+`npm test` builds with `tsc` and runs the unit tests with `node --test`.
+
+`npm run e2e` drives a real `opencode` binary (must be on PATH) against the
+built package in throwaway projects. It is not part of CI because it needs an
+OpenCode install and a model; it covers empty projects, parent + subagent,
+tool-call continuation, symlink escape, the off directive, prose mentions of
+the marker, `maxChars` head+tail truncation, and cross-project isolation. Manual
+steps remain in [`tests/e2e.md`](tests/e2e.md).
 
 ## License
 

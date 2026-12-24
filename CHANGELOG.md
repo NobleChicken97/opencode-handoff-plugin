@@ -6,6 +6,14 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `tests/e2e.mjs` (`npm run e2e`): an automated end-to-end suite that drives a
+  real OpenCode binary against the built package in throwaway projects: empty
+  project (parent + subagent), handoff present (parent + subagent), survival
+  across a tool call, symlink escape, the off directive, a prose mention of the
+  marker, `maxChars` head-and-tail truncation, and cross-project isolation.
+
 ## [0.1.3] - 2026-12-24
 
 ### Changed
