@@ -188,8 +188,15 @@ This project follows
    published tag; fix forward with a new PATCH version.
 6. Check that the tag, manifest and changelog agree:
    `git ls-remote --tags origin` and `npm pkg get version`.
-7. Publish to npm: `npm publish` (`prepublishOnly` builds `dist/`; the tarball
-   contains `dist/`, `README.md`, `LICENSE` and `package.json`).
+7. Publishing is automatic: pushing a `vX.Y.Z` tag runs the Publish workflow
+   (`.github/workflows/publish.yml`), which verifies the tag matches
+   `package.json`, runs the tests and publishes with npm Trusted Publishing
+   (`id-token: write`, `--provenance`) — no npm token or OTP is stored in the
+   repository. npm must have this repository's trusted publisher configured
+   (package settings → Publishing access → Trusted Publishing: GitHub Actions,
+   repository `NobleChicken97/opencode-handoff-plugin`, workflow `publish.yml`).
+   Manual fallback only if trusted publishing is unavailable: `npm publish`
+   from a clean checkout (`prepublishOnly` builds `dist/`).
 8. Create the GitHub Release from the tag, using the changelog section as the
    release notes.
 

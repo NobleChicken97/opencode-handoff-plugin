@@ -6,6 +6,13 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `.github/workflows/publish.yml`: publishes `v*` tags to npm through Trusted
+  Publishing (GitHub OIDC, `--provenance`), verifying the tag matches
+  `package.json` and running the unit tests first. No npm token or OTP is
+  stored; `CONTRIBUTING.md` documents the one-time trusted-publisher setting.
+
 ## [0.2.0] - 2026-12-24
 
 ### Added
