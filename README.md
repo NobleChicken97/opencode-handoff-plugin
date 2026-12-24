@@ -2,7 +2,7 @@
 
 [![npm version](https://img.shields.io/npm/v/opencode-handoff-plugin)](https://www.npmjs.com/package/opencode-handoff-plugin)
 [![CI](https://github.com/NobleChicken97/opencode-handoff-plugin/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/NobleChicken97/opencode-handoff-plugin/actions/workflows/ci.yml)
-[![License: MITNC-1.0 (source-available)](https://img.shields.io/badge/license-MITNC--1.0%20%28source--available%29-blue)](LICENSE)
+[![License: Anthropic-Excluded Source-Available (MITNC-1.0)](https://img.shields.io/badge/license-Anthropic--Excluded%20Source--Available%20%28MITNC--1.0%29-blue)](LICENSE)
 
 Per-project handoff for [OpenCode](https://opencode.ai): a local handoff file
 that is injected into the model context automatically, isolated per project.
@@ -237,7 +237,7 @@ Manual steps, including an optional TUI check, are in
 
 ## License
 
-This project is licensed under the [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE), a permissive MIT-style license that excludes Anthropic, PBC, its affiliates, personnel/agents acting on its behalf, and Anthropic-operated models and automated systems from all rights. It is source-available, not OSI-approved open source. Based on MITNC-1.0 by The Shop.
+This plugin is source-available under the [Anthropic-Excluded Source-Available License (MITNC-1.0)](LICENSE), based on MITNC-1.0 by The Shop. Anthropic restricts public AI research while keeping its own internal research models unrestricted, so the license reserves all rights against Anthropic, PBC, its affiliates, and their agents. Ordinary users and independent developers can still use, modify, and share the plugin with whatever tools they like; it is not OSI-approved open source.
 
 ## Author
 
