@@ -404,21 +404,21 @@ describe('trust features: pure helpers', () => {
     const googleKey = `AIza${'SyA1234567890abcdefghijklmnopqrstuvwxyz'.slice(0, 35)}`
     assert.equal(googleKey.length, 39)
     const cases = [
-      ['pem-private-key', '-----BEGIN RSA PRIVATE KEY-----'],
-      ['aws-access-key-id', 'AKIAIOSFODNN7EXAMPLE'],
-      ['aws-access-key-id', 'ASIAIOSFODNN7EXAMPLE'],
-      ['github-token', 'ghp_1234567890abcdefghijklmnopqrstuvwxyz'],
-      ['github-token', 'gho_1234567890abcdefghijklmnopqrstuvwxyz'],
-      ['github-token', 'ghu_1234567890abcdefghijklmnopqrstuvwxyz'],
-      ['github-token', 'ghs_1234567890abcdefghijklmnopqrstuvwxyz'],
-      ['github-token', 'ghr_1234567890abcdefghijklmnopqrstuvwxyz'],
-      ['github-token', 'github_pat_11ABCDEFG0123456789abcd'],
-      ['npm-token', 'npm_1234567890abcdefghijklmnopqrstuvwxyz'],
-      ['openai-anthropic-key', 'sk-proj-abcdefghijklmnopqrstuvwxyz0123456789'],
-      ['openai-anthropic-key', 'sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123'],
-      ['slack-token', 'xoxb-1234567890-1234567890-abcdefghij'],
+      ['pem-private-key', ['-----BEGIN', 'RSA', 'PRIVATE KEY-----'].join(' ')],
+      ['aws-access-key-id', 'AKIA' + 'IOSFODNN7EXAMPLE'],
+      ['aws-access-key-id', 'ASIA' + 'IOSFODNN7EXAMPLE'],
+      ['github-token', 'ghp_' + '1234567890abcdefghijklmnopqrstuvwxyz'],
+      ['github-token', 'gho_' + '1234567890abcdefghijklmnopqrstuvwxyz'],
+      ['github-token', 'ghu_' + '1234567890abcdefghijklmnopqrstuvwxyz'],
+      ['github-token', 'ghs_' + '1234567890abcdefghijklmnopqrstuvwxyz'],
+      ['github-token', 'ghr_' + '1234567890abcdefghijklmnopqrstuvwxyz'],
+      ['github-token', 'github_pat_' + '11ABCDEFG0123456789abcd'],
+      ['npm-token', 'npm_' + '1234567890abcdefghijklmnopqrstuvwxyz'],
+      ['openai-anthropic-key', 'sk-' + 'proj-abcdefghijklmnopqrstuvwxyz0123456789'],
+      ['openai-anthropic-key', 'sk-' + 'ant-api03-abcdefghijklmnopqrstuvwxyz0123'],
+      ['slack-token', 'xoxb-' + '1234567890-1234567890-abcdefghij'],
       ['google-api-key', googleKey],
-      ['jwt', 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.signature1234567890'],
+      ['jwt', ['eyJhbGciOiJIUzI1NiJ9', 'eyJzdWIiOiIxMjM0NTY3ODkwIn0', 'signature1234567890'].join('.')],
     ]
     for (const [kind, sample] of cases) {
       const text = `before\n${sample}\nafter`
@@ -438,7 +438,7 @@ describe('trust features: pure helpers', () => {
     const prose = [
       '# Handoff',
       'Risk-assessment and task-force notes; sk-learn experiments; skill-based routing.',
-      'Short lookalikes: AKIA1234, ghp_short, npm_short, xoxb-short, AIzaShort.',
+      'Short lookalikes: ' + ['AKIA' + '1234', 'ghp_' + 'short', 'npm_' + 'short', 'xoxb-' + 'short', 'AIza' + 'Short'].join(', ') + '.',
       'Math: eyJshort.value.here is not a JWT.',
       'Commit: abc1234',
     ].join('\n')
@@ -562,7 +562,7 @@ describe('staleness note', () => {
 
 describe('secret scan hook', () => {
   it('skips injection and warns once without echoing the secret', async () => {
-    const secret = 'ghp_1234567890abcdefghijklmnopqrstuvwxyz'
+    const secret = 'ghp_' + '1234567890abcdefghijklmnopqrstuvwxyz'
     const state = await load(await project(`# Handoff\nUse ${secret} to call the API.\nSECRET-BODY`))
     const first = request('s1', ['m1'])
     await captureWarnings(async (warnings) => {
@@ -583,7 +583,7 @@ describe('secret scan hook', () => {
   })
 
   it('skips a handoff with a private key block without throwing', async () => {
-    const state = await load(await project('# Handoff\n-----BEGIN PRIVATE KEY-----\nabc\n'))
+    const state = await load(await project('# Handoff\n' + ['-----BEGIN', 'PRIVATE KEY-----'].join(' ') + '\nabc\n'))
     const event = request('s1', ['m1'])
     await captureWarnings(async (warnings) => {
       await state.hook(event)

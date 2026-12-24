@@ -285,7 +285,7 @@ try {
   })
 
   await suite.scenario('secret scan: a token skips injection, logs a masked warning, and never leaks the value', async () => {
-    const token = 'ghp_A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8'
+    const token = ['ghp_', 'A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8'].join('')
     assert.match(token, /^ghp_[A-Za-z0-9]{36}$/)
     const dir = makeProject({
       handoff: `# Handoff\n\n## State\nUse token ${token} for the API.\nSECRET-HANDOFF-MARKER-2b7e\n`,
