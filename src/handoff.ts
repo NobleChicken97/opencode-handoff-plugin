@@ -123,6 +123,29 @@ export interface GitResult {
 export type GitRunner = (cwd: string, args: readonly string[]) => Promise<GitResult>
 
 /**
+ * Headless `opencode run "<text>"` does not dispatch plugin slash commands; it
+ * admits the text as an ordinary prompt. Recognize the literal headless forms
+ * so the prompt hook can rewrite them to the same prompt the commands send.
+ *
+ * Only a whole-prompt command matches: `/handoff` optionally followed by
+ * whitespace and notes, or `/handoff-show` alone. Built prompts, prose
+ * mentioning a command, and other slash names are left untouched.
+ */
+export type HeadlessCommand =
+  | { readonly name: 'handoff'; readonly notes: string }
+  | { readonly name: 'handoff-show' }
+
+export function parseHeadlessCommand(text: string): HeadlessCommand | null {
+  const trimmed = text.trim()
+  if (trimmed === '/handoff-show') return { name: 'handoff-show' }
+  if (trimmed === '/handoff') return { name: 'handoff', notes: '' }
+  if (trimmed.startsWith('/handoff') && /\s/.test(trimmed.charAt('/handoff'.length))) {
+    return { name: 'handoff', notes: trimmed.slice('/handoff'.length).trim() }
+  }
+  return null
+}
+
+/**
  * Whether git tracks `relPath`, given relative to `root` with POSIX separators.
  *
  * Exit code 0 means tracked. Any non-zero exit code (not tracked, not a git

@@ -6,6 +6,39 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.2.3] - 2026-12-24
+
+### Added
+
+- Headless prompt support: a `session.hook("prompt")` handler recognizes a
+  literal headless prompt (trimmed `/handoff`, `/handoff` followed by notes, or
+  exactly `/handoff-show`) and rewrites `event.prompt.text` at admission to
+  the same prompt the matching slash command sends, preserving `files`,
+  `agents` and `skills`. This makes `opencode run "/handoff"`,
+  `opencode run "/handoff <notes>"` and `opencode run "/handoff-show"` work
+  even though OpenCode does not dispatch plugin commands headless. Built
+  prompts, prose mentions and other slash names are untouched, so the command
+  path is not double-rewritten.
+- Unit tests for headless prompt recognition/rewriting and the immediate
+  post-`git add` tracked check (39 tests total); two deterministic fake-model
+  e2e scenarios for headless `/handoff-show` and `/handoff <notes>` (11
+  scenarios total).
+
+### Changed
+
+- Tracked-handoff check is exact instead of TTL-memoized: removed the 5-second
+  cache for both `git ls-files --error-unmatch` and `git rev-parse` HEAD, so a
+  newly `git add`ed handoff is skipped and a moved HEAD is noted on the very
+  next model request. Documented `/handoff-show` local-output investigation:
+  server-plugin context exposes no `session.shell` in OpenCode 2.4.2 or 2.6.7
+  (observed: `typeof ctx.session.shell === "undefined"`), although the HTTP
+  `POST /api/session/:id/shell` endpoint runs locally with zero model requests;
+  `ctx.session.synthetic` creates a synthetic message that starts a model
+  request; a TUI plugin (`./tui`) loads in a pty-run real TUI and can show a
+  local `ui.dialog.alert`, but a same-name `/handoff-show` slash command is
+  shadowed by the server plugin command. Kept the sentinel echo, and README
+  now describes the tested options and remaining limitation.
+
 ## [0.2.2] - 2026-12-24
 
 ### Fixed
@@ -172,7 +205,8 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   rejected; `<!-- handoff:off -->` disables injection.
 - Unit tests with `node --test`; end-to-end verification steps in `tests/e2e.md`.
 
-[Unreleased]: https://github.com/NobleChicken97/opencode-handoff-plugin/compare/v0.2.2...HEAD
+[Unreleased]: https://github.com/NobleChicken97/opencode-handoff-plugin/compare/v0.2.3...HEAD
+[0.2.3]: https://github.com/NobleChicken97/opencode-handoff-plugin/compare/v0.2.2...v0.2.3
 [0.2.2]: https://github.com/NobleChicken97/opencode-handoff-plugin/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/NobleChicken97/opencode-handoff-plugin/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/NobleChicken97/opencode-handoff-plugin/compare/v0.1.4...v0.2.0

@@ -24,6 +24,7 @@ import {
   startFakeModelServer,
   systemText,
 } from './fake-model-server.mjs'
+import { SHOW_BEGIN, SHOW_END } from '../dist/index.js'
 import {
   createSuite,
   makeIsolatedProfile,
@@ -253,6 +254,40 @@ try {
       run.output,
       /\[opencode-handoff\] skipped: the handoff file is tracked by git \(\.opencode\/handoff\/CURRENT\.md\)/,
     )
+  })
+
+  await suite.scenario('headless /handoff-show: prompt hook rewrites the raw prompt into the sentinel-wrapped handoff', async () => {
+    const dir = makeProject({ handoff: HANDOFF })
+    const run = await runModel(dir, '/handoff-show')
+    assert.ok(run.agent.length >= 1, 'no agent-loop request was recorded')
+    const userText = lastUserText(run.agent[0])
+    assert.notEqual(userText, '/handoff-show')
+    assert.ok(
+      userText.includes(`${SHOW_BEGIN}\n${HANDOFF}\n${SHOW_END}`),
+      `admitted prompt did not carry the sentinel-wrapped handoff: ${userText.slice(0, 300)}`,
+    )
+    assertHandoffEverywhere(run.agent, HANDOFF_MARKER)
+  })
+
+  await suite.scenario('headless /handoff with notes: prompt hook rewrites into write instructions with HEAD', async () => {
+    const dir = makeProject({})
+    initGit(dir)
+    runGit(dir, ['add', '-A'])
+    runGit(dir, ['commit', '-q', '-m', 'init'])
+    const head = runGit(dir, ['rev-parse', '--short', 'HEAD']).trim().toLowerCase()
+    const run = await runModel(dir, '/handoff HEADLESS-NOTE-XYZ')
+    assert.ok(run.agent.length >= 1, 'no agent-loop request was recorded')
+    const userText = lastUserText(run.agent[0])
+    assert.notEqual(userText, '/handoff HEADLESS-NOTE-XYZ')
+    assert.ok(
+      userText.includes("Update this project's handoff file at `.opencode/handoff/CURRENT.md`."),
+      `admitted prompt was not the write prompt: ${userText.slice(0, 200)}`,
+    )
+    assert.ok(userText.includes('HEADLESS-NOTE-XYZ'), 'owner notes were dropped')
+    assert.ok(userText.includes(`Commit: ${head}`), `HEAD ${head} missing from prompt`)
+    assert.ok(userText.includes('## Next steps'))
+    assert.ok(userText.includes('git check-ignore -q .opencode/handoff/CURRENT.md'))
+    assert.ok(!userText.startsWith('/handoff'))
   })
 
   await suite.scenario('staleness: moved HEAD adds the STALE note to the injected handoff', async () => {

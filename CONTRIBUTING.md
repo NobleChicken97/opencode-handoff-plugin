@@ -76,10 +76,11 @@ plugins, providers, MCP servers and credentials do not affect the results.
 The server records every request body and scripts a deterministic reply from
 markers in the last user message (plain text by default, `read tasks.js` for
 `TOOLTEST`, a `subagent` call for `SUBAGENTTEST`). The suite asserts on the
-recorded system context, not on model prose: 9 scenarios covering the handoff
+recorded system context, not on model prose: 11 scenarios covering the handoff
 in every agent-loop request (initial and after a tool result), the handoff in
 subagent child sessions, `maxChars` head-and-tail truncation, cross-project
 isolation (with and without the plugin), the git-tracked skip warning, the
+headless `/handoff-show` and `/handoff <notes>` prompt-hook rewrites, the
 `STALE:` note after HEAD moves, the secret scan warning without leaking the
 token, the off directive vs a prose mention, and the symlink-escape skip.
 

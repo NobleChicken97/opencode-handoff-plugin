@@ -22,6 +22,7 @@ import {
   isDisabled,
   isInside,
   isTracked,
+  parseHeadlessCommand,
   parseRecordedCommit,
   readOptions,
   resolveHandoffPath,
@@ -162,28 +163,11 @@ const plugin: OpenCodePlugin.Plugin = {
       }
     }
 
-    // Git helpers are memoized briefly: HEAD by a short TTL, the tracked check
-    // by (mtime, size, HEAD) with a short TTL so `git add` is noticed promptly.
-    const GIT_TTL_MS = 5000
-    let headMemo: { value: string | null; at: number } | null = null
-    async function headShort(): Promise<string | null> {
-      const now = Date.now()
-      if (headMemo && now - headMemo.at < GIT_TTL_MS) return headMemo.value
-      const value = await resolveHead(projectDirectory, runGit)
-      headMemo = { value, at: now }
-      return value
-    }
-
-    let trackedMemo: { key: string; at: number; tracked: boolean } | null = null
-    async function trackedFor(handoff: CachedFile, head: string | null): Promise<boolean> {
-      const now = Date.now()
-      const key = `${handoff.mtimeMs}:${handoff.size}:${head ?? ''}`
-      if (trackedMemo && trackedMemo.key === key && now - trackedMemo.at < GIT_TTL_MS) {
-        return trackedMemo.tracked
-      }
-      const tracked = await isTracked(projectDirectory, relPath, runGit)
-      trackedMemo = { key, at: now, tracked }
-      return tracked
+    // Every context-hook call is one agent-loop model request. Both git
+    // queries run fresh: `git add` or a moved HEAD must be seen on the very
+    // next request, so neither result is cached by time or file state.
+    async function trackedNow(): Promise<boolean> {
+      return isTracked(projectDirectory, relPath, runGit)
     }
 
     let lastTrackedWarnKey: string | null = null
@@ -204,12 +188,12 @@ const plugin: OpenCodePlugin.Plugin = {
         if (!handoff || handoff.text.trim() === '' || isDisabled(handoff.text)) {
           return
         }
-        const head = await headShort()
+        const head = await resolveHead(projectDirectory, runGit)
         const changeKey = `${handoff.mtimeMs}:${handoff.size}:${head ?? ''}`
 
         // A committed handoff would load automatically in every clone, so a
         // git-tracked handoff is never injected.
-        if (await trackedFor(handoff, head)) {
+        if (await trackedNow()) {
           if (lastTrackedWarnKey !== changeKey) {
             lastTrackedWarnKey = changeKey
             console.warn(
@@ -245,6 +229,23 @@ const plugin: OpenCodePlugin.Plugin = {
         } as (typeof event.system)[number])
       } catch {
         // A handoff problem must never break a model request.
+      }
+    })
+
+    await ctx.session.hook('prompt', async (event) => {
+      try {
+        const command = parseHeadlessCommand(event.prompt?.text ?? '')
+        if (!command) return
+        if (command.name === 'handoff') {
+          const head = await resolveHead(projectDirectory, runGit)
+          event.prompt.text = buildHandoffPrompt(command.notes, options.path, head)
+        } else {
+          const handoff = await current()
+          event.prompt.text = buildShowPrompt(options.path, handoff ? handoff.text : null)
+        }
+      } catch {
+        // A rewrite problem must never block prompt admission; the original
+        // prompt still reaches the session.
       }
     })
 

@@ -14,6 +14,7 @@ import {
   isDisabled,
   isInside,
   isTracked,
+  parseHeadlessCommand,
   parseRecordedCommit,
   readOptions,
   resolveHandoffPath,
@@ -39,14 +40,15 @@ async function project(handoff) {
 }
 
 async function load(directory, options = {}) {
-  const state = { hook: null, commands: [], prompts: [] }
+  const state = { hook: null, promptHook: null, commands: [], prompts: [] }
   const ctx = {
     options,
     location: { directory, project: { directory } },
     session: {
       hook: async (name, callback) => {
-        assert.equal(name, 'context')
-        state.hook = callback
+        if (name === 'context') state.hook = callback
+        else if (name === 'prompt') state.promptHook = callback
+        else assert.fail(`unexpected hook ${name}`)
         return { dispose: async () => {} }
       },
       prompt: async (input) => {
@@ -254,10 +256,88 @@ describe('context hook', () => {
   it('registers nothing when disabled or given a path outside the project', async () => {
     const disabled = await load(await project('x'), { disabled: true })
     assert.equal(disabled.hook, null)
+    assert.equal(disabled.promptHook, null)
     assert.equal(disabled.commands.length, 0)
 
     const escaped = await load(await project('x'), { path: '../outside.md' })
     assert.equal(escaped.hook, null)
+    assert.equal(escaped.promptHook, null)
+  })
+})
+
+describe('headless prompt hook', () => {
+  it('recognizes only literal whole-prompt command forms', () => {
+    assert.deepEqual(parseHeadlessCommand('/handoff'), { name: 'handoff', notes: '' })
+    assert.deepEqual(parseHeadlessCommand('  /handoff focus on tests \n'), {
+      name: 'handoff',
+      notes: 'focus on tests',
+    })
+    assert.deepEqual(parseHeadlessCommand('/handoff-show'), { name: 'handoff-show' })
+    assert.deepEqual(parseHeadlessCommand('\n/handoff-show  \n'), { name: 'handoff-show' })
+    for (const text of [
+      '',
+      '/handoff-show extra',
+      '/handoff-show\nmore',
+      '/handoffish',
+      '/handoff-other',
+      'please run /handoff',
+      'Update this project\'s handoff file at `.opencode/handoff/CURRENT.md`.',
+      'Output the project handoff file `.opencode/handoff/CURRENT.md` verbatim.',
+    ]) {
+      assert.equal(parseHeadlessCommand(text), null, text)
+    }
+  })
+
+  it('rewrites /handoff notes into the command prompt and preserves attachments', async () => {
+    const state = await load(await project())
+    const files = [{ name: 'notes.txt' }]
+    const agents = [{ name: 'build' }]
+    const skills = [{ name: 'test' }]
+    const event = {
+      sessionID: 's1',
+      messageID: 'm1',
+      prompt: { text: '  /handoff focus on tests ', files, agents, skills },
+      delivery: 'steer',
+    }
+    await state.promptHook(event)
+    assert.match(event.prompt.text, /^Update this project's handoff file at `\.opencode\/handoff\/CURRENT\.md`/)
+    assert.match(event.prompt.text, /Extra notes from the owner, if any: focus on tests/)
+    assert.match(event.prompt.text, /## Next steps/)
+    assert.equal(event.prompt.files, files)
+    assert.equal(event.prompt.agents, agents)
+    assert.equal(event.prompt.skills, skills)
+  })
+
+  it('rewrites /handoff-show exactly with sentinels, or reports no handoff', async () => {
+    const present = await load(await project('# Handoff\nlive content'))
+    const showEvent = {
+      sessionID: 's1',
+      prompt: { text: '/handoff-show', files: [{ name: 'keep.md' }] },
+      delivery: 'steer',
+    }
+    await present.promptHook(showEvent)
+    assert.ok(showEvent.prompt.text.includes(`${SHOW_BEGIN}\n# Handoff\nlive content\n${SHOW_END}`))
+    assert.deepEqual(showEvent.prompt.files, [{ name: 'keep.md' }])
+
+    const absent = await load(await project())
+    const missingEvent = { sessionID: 's1', prompt: { text: ' /handoff-show ' }, delivery: 'steer' }
+    await absent.promptHook(missingEvent)
+    assert.match(missingEvent.prompt.text, /does not exist yet/)
+  })
+
+  it('leaves built prompts, mid-text mentions, and other commands untouched', async () => {
+    const state = await load(await project('# Handoff\nlive content'))
+    for (const text of [
+      "Update this project's handoff file at `.opencode/handoff/CURRENT.md`.",
+      'Output the project handoff file `.opencode/handoff/CURRENT.md` verbatim.',
+      'Why did /handoff not run?',
+      '/handoff-show now',
+      '/handoff-other',
+    ]) {
+      const event = { sessionID: 's1', prompt: { text }, delivery: 'steer' }
+      await state.promptHook(event)
+      assert.equal(event.prompt.text, text)
+    }
   })
 })
 
@@ -481,6 +561,26 @@ describe('tracked skip', () => {
       assert.equal(injected(event).length, 1)
       assert.match(injected(event)[0].text, /UNTRACKED-BODY/)
       assert.equal(warnings.length, 0)
+    })
+  })
+
+  it('stops injecting on the very next request after git add (no TTL)', { skip: !gitAvailable }, async () => {
+    const root = await project('# Handoff\nBECAME-TRACKED-BODY')
+    initGit(root)
+    const state = await load(root)
+    const first = request('s1', ['m1'])
+    await state.hook(first)
+    assert.equal(injected(first).length, 1)
+    assert.match(injected(first)[0].text, /BECAME-TRACKED-BODY/)
+
+    git(root, ['add', '-f', '.opencode/handoff/CURRENT.md'])
+    const second = request('s1', ['m1', 'm2'])
+    await captureWarnings(async (warnings) => {
+      await state.hook(second)
+      assert.equal(injected(second).length, 0)
+      assert.doesNotMatch(JSON.stringify(second.system), /BECAME-TRACKED-BODY/)
+      assert.equal(warnings.length, 1)
+      assert.match(warnings[0], /skipped: the handoff file is tracked by git/)
     })
   })
 
