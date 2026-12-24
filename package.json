@@ -1,6 +1,6 @@
 {
   "name": "opencode-handoff-plugin",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Per-project handoff for OpenCode: a local handoff file injected into the model context automatically, isolated per project.",
   "type": "module",
   "license": "MIT",
@@ -40,5 +40,13 @@
   ],
   "engines": {
     "node": ">=20"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/NobleChicken97/opencode-handoff-plugin.git"
+  },
+  "homepage": "https://github.com/NobleChicken97/opencode-handoff-plugin#readme",
+  "bugs": {
+    "url": "https://github.com/NobleChicken97/opencode-handoff-plugin/issues"
   }
 }
