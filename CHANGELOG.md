@@ -6,6 +6,8 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-24
+
 ### Added
 
 - `.github/workflows/publish.yml`: publishes `v*` tags to npm through Trusted
@@ -163,7 +165,8 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   rejected; `<!-- handoff:off -->` disables injection.
 - Unit tests with `node --test`; end-to-end verification steps in `tests/e2e.md`.
 
-[Unreleased]: https://github.com/NobleChicken97/opencode-handoff-plugin/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/NobleChicken97/opencode-handoff-plugin/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/NobleChicken97/opencode-handoff-plugin/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/NobleChicken97/opencode-handoff-plugin/compare/v0.1.4...v0.2.0
 [0.1.4]: https://github.com/NobleChicken97/opencode-handoff-plugin/compare/v0.1.3...v0.1.4
 [0.1.3]: https://github.com/NobleChicken97/opencode-handoff-plugin/compare/v0.1.2...v0.1.3
