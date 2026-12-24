@@ -65,17 +65,27 @@ Rules:
 Extra notes from the owner, if any: ${extra.trim() === '' ? '(none)' : extra}`
 }
 
+/**
+ * Sentinel lines that frame the echoed handoff in `/handoff-show` output.
+ * Plugin command `execute` returns `Promise<void>` and OpenCode's server
+ * renders nothing from it, so the content goes through a model call; the
+ * sentinels bound what the model was asked to copy.
+ */
+export const SHOW_BEGIN = '<<<OPENCODE-HANDOFF-BEGIN>>>'
+export const SHOW_END = '<<<OPENCODE-HANDOFF-END>>>'
+
 /** Instructions for `/handoff-show`: print the handoff verbatim. */
 export function buildShowPrompt(path: string, content: string | null): string {
   if (content === null) {
     return `The project handoff \`${path}\` does not exist yet. Tell the user there is no handoff and that /handoff creates one. Do not use tools.`
   }
   return [
-    `Print the project handoff below verbatim inside a single code block. Do not summarise, edit or add advice.`,
+    `Output the project handoff file \`${path}\` verbatim. Make no changes and add no commentary.`,
+    `Use exactly this format: the opening sentinel on its own line, then the file content character-for-character, then the closing sentinel on its own line. Do not wrap it in a code fence.`,
     '',
-    '---',
+    SHOW_BEGIN,
     content,
-    '---',
+    SHOW_END,
   ].join('\n')
 }
 

@@ -1,8 +1,11 @@
 # opencode-handoff-plugin
 
+[![npm version](https://img.shields.io/npm/v/opencode-handoff-plugin)](https://www.npmjs.com/package/opencode-handoff-plugin)
+[![CI](https://github.com/NobleChicken97/opencode-handoff-plugin/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/NobleChicken97/opencode-handoff-plugin/actions/workflows/ci.yml)
+[![License: MITNC-1.0 (source-available)](https://img.shields.io/badge/license-MITNC--1.0%20%28source--available%29-blue)](LICENSE)
+
 Per-project handoff for [OpenCode](https://opencode.ai): a local handoff file
 that is injected into the model context automatically, isolated per project.
-
 Every project keeps its own state in `.opencode/handoff/CURRENT.md`. On every
 model request of an agent loop the plugin adds that file to the system context
 — the system part is per-request, not persisted history, so this keeps the
@@ -10,7 +13,29 @@ handoff present across tool continuations and after compaction. Another
 project's agent cannot see it: the plugin reads only inside the project it was
 loaded for, and nothing is installed globally unless you install it globally.
 
-## Install
+![Actual output of the end-to-end suites: 8 scenarios ok and commands end-to-end OK](https://raw.githubusercontent.com/NobleChicken97/opencode-handoff-plugin/main/assets/demo.png)
+
+*Actual output of `node tests/e2e.mjs` (8 scenarios) and
+`node tests/e2e-commands.mjs` (3 checks) against OpenCode 2.4.2.*
+
+**At a glance**
+
+- **Project-local** — the handoff path is resolved inside the project the
+  plugin was loaded for; another project's file cannot be read.
+- **Zero runtime dependencies** — Node 18+ built-ins only; `@opencode/plugin`
+  is a type-only dev dependency.
+- **Works with subagents** — every session, parent or subagent, gets its own
+  injection.
+- **Survives tool calls and compaction** — the handoff is added to the system
+  context on every agent-loop model request, not once per session.
+- **Symlink-safe** — the real path is resolved before the containment check; a
+  handoff that links outside the project is ignored, not injected.
+- **Local-only** — the handoff is a gitignored file; `/handoff` checks and
+  adds the ignore rule before it writes in a git repository.
+
+## Quick start
+
+### Install
 
 From npm:
 
@@ -18,13 +43,17 @@ From npm:
 opencode plugin add opencode-handoff-plugin
 ```
 
-Or from GitHub:
+From GitHub (builds `dist/` on install):
 
 ```sh
 opencode plugin add github:NobleChicken97/opencode-handoff-plugin
 ```
 
-Or add it to `opencode.json(c)`:
+Or install with npm and add it to `opencode.json(c)`:
+
+```sh
+npm install opencode-handoff-plugin
+```
 
 ```jsonc
 {
@@ -32,12 +61,63 @@ Or add it to `opencode.json(c)`:
 }
 ```
 
-The package registers two commands by itself:
+With options, use the object form shown in
+[`examples/opencode.json`](examples/opencode.json); see
+[Configuration](#configuration).
 
-- `/handoff [notes]` — write or update this project's handoff from the current session.
-- `/handoff-show` — ask the model to print the current handoff. It is a model
-  call, so the output is not guaranteed byte-for-byte; read the file directly
-  when exact text matters.
+### Use it
+
+1. Add the handoff directory to your project's `.gitignore` so it stays local
+   (in a git repository `/handoff` also checks this rule and adds it if
+   missing):
+
+   ```gitignore
+   .opencode/handoff/
+   ```
+
+2. In an OpenCode session, run `/handoff` (optionally with notes). The agent
+   writes `.opencode/handoff/CURRENT.md` for this project.
+3. Start the next session in the same project. The handoff is injected
+   automatically; run `/handoff-show` to see the current one.
+
+## What the handoff looks like
+
+A short excerpt of [`examples/CURRENT.md`](examples/CURRENT.md):
+
+```md
+# Handoff
+Updated: 2026-12-24
+
+## State
+Auth middleware refactored in `src/auth/session.ts`; `refreshToken()` now rotates
+the refresh token. ...
+
+## Next steps
+1. Update `logout()` in `src/auth/session.ts` to clear the rotated cookie.
+...
+
+## Do not
+- Do not change the cookie name `sid`; production sessions depend on it.
+```
+
+The full example has all five sections the `/handoff` prompt asks for:
+`State`, `Next steps`, `Open questions`, `Last verified`, and `Do not`.
+
+## Commands
+
+The package registers two plugin slash commands:
+
+| Command | What it does |
+| --- | --- |
+| `/handoff [notes]` | Sends a handoff-writing prompt to the agent in the current session; the agent writes or updates `.opencode/handoff/CURRENT.md`. In a git repository it first runs `git check-ignore -q <path>` and, if the handoff is not ignored, adds the handoff directory to `.gitignore` before writing. |
+| `/handoff-show` | Prints the current handoff. It is a model call, not local output: plugin command `execute` handlers return `Promise<void>` and OpenCode 2.4.2 has no server-plugin API that renders user-visible output locally, so the plugin asks the model to echo the file between `<<<OPENCODE-HANDOFF-BEGIN>>>` and `<<<OPENCODE-HANDOFF-END>>>`. The output is not guaranteed byte-for-byte; read the file directly when exact text matters. |
+
+Both commands dispatch along OpenCode's `session.command` path: in the TUI, and
+through the server API (`GET /api/command` lists them;
+`POST /api/session/:id/command` with `{ "name": "handoff", "text": "" }` runs
+one). Headless `opencode run "/handoff"` in OpenCode 2.4.2 passes the text as
+an ordinary prompt and does not dispatch plugin slash commands; use the TUI,
+the server API, or edit the handoff file directly.
 
 ## How it works
 
@@ -61,7 +141,8 @@ The package registers two commands by itself:
 
 ## Configuration
 
-All options are optional and passed through the object form in `opencode.json(c)`:
+All options are optional and passed through the object form in `opencode.json(c)`
+(see [`examples/opencode.json`](examples/opencode.json)):
 
 ```jsonc
 {
@@ -80,15 +161,13 @@ All options are optional and passed through the object form in `opencode.json(c)
 
 | Option | Default | Meaning |
 | --- | --- | --- |
-| `path` | `.opencode/handoff/CURRENT.md` | Project-relative file to read. Paths outside the project are rejected. |
-| `maxChars` | `8000` | Cap on injected characters; longer files are truncated with a pointer. |
+| `path` | `.opencode/handoff/CURRENT.md` | Project-relative file to read. Absolute paths and `..` escapes are rejected. |
+| `maxChars` | `8000` | Cap on injected characters; longer files are truncated with a pointer, keeping the head and the tail. |
 | `disabled` | `false` | Register nothing. |
 
-Add the handoff directory to the project's `.gitignore` so it stays local:
-
-```gitignore
-.opencode/handoff/
-```
+Invalid values fall back to the defaults. To pause injection for one project,
+put `<!-- handoff:off -->` as the first non-empty line of the handoff file, or
+set `disabled` to `true`.
 
 ## Security
 
@@ -108,6 +187,7 @@ option are rejected.
 
 - The handoff path is resolved inside `ctx.location.project.directory`; an
   absolute path or one escaping the project is rejected.
+- A symlink whose real target is outside the project is ignored.
 - The plugin holds no global state. If you install it globally it still reads
   only the project you are in.
 - The handoff file is local and gitignored; it should never contain secrets,
@@ -133,14 +213,27 @@ npm install
 npm test
 ```
 
-`npm test` builds with `tsc` and runs the unit tests with `node --test`.
+`npm test` builds with `tsc` and runs the unit tests with `node --test`. See
+[CONTRIBUTING.md](CONTRIBUTING.md) for the full development guide, commit and
+release conventions, and the Windows/WSL note for the e2e suites.
 
-`npm run e2e` drives a real `opencode` binary (must be on PATH) against the
-built package in throwaway projects. It is not part of CI because it needs an
-OpenCode install and a model; it covers empty projects, parent + subagent,
-tool-call continuation, symlink escape, the off directive, prose mentions of
-the marker, `maxChars` head+tail truncation, and cross-project isolation. Manual
-steps remain in [`tests/e2e.md`](tests/e2e.md).
+| Command | What it runs |
+| --- | --- |
+| `npm test` | Builds `dist/` with `tsc`, then runs the 18 unit tests (`node --test tests/*.test.mjs`) with a fake plugin context. No OpenCode install or model is needed; CI runs it on Node 20 and 22. |
+| `npm run e2e` | `node tests/e2e.mjs` then `node tests/e2e-commands.mjs`. Needs `opencode` on `PATH` (tested with 2.4.2) and a configured model; not run in CI. |
+| `npm run build` | Type-checks and compiles `src/` to `dist/` with strict `tsc`. |
+| `npm pack --dry-run` | Prints the files that would be published. |
+
+`tests/e2e.mjs` drives a real `opencode` binary against the built package in
+throwaway projects: empty project (parent + subagent), handoff present (parent
++ subagent), survival across a tool call, symlink escape, the off directive, a
+prose mention of the marker, `maxChars` head-and-tail truncation, and
+cross-project isolation (8 scenarios). `tests/e2e-commands.mjs` starts
+`opencode serve` and verifies through the HTTP API that `/handoff` and
+`/handoff-show` are listed by `GET /api/command` and that
+`POST /api/session/:id/command` runs their plugin `execute` handlers (3 checks).
+Manual steps, including an optional TUI check, are in
+[`tests/e2e.md`](tests/e2e.md).
 
 ## License
 

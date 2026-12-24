@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, it } from 'node:test'
 
-import plugin, { buildHandoffPrompt, buildShowPrompt } from '../dist/index.js'
+import plugin, { buildHandoffPrompt, buildShowPrompt, SHOW_BEGIN, SHOW_END } from '../dist/index.js'
 import {
   DEFAULT_MAX_CHARS,
   DEFAULT_PATH,
@@ -260,6 +260,7 @@ describe('commands', () => {
       delivery: 'steer',
     })
     assert.match(present.prompts[0].text, /live content/)
+    assert.ok(present.prompts[0].text.includes(`${SHOW_BEGIN}\n# Handoff\nlive content\n${SHOW_END}`))
 
     const absent = await load(await project())
     await absent.commands.find((command) => command.name === 'handoff-show').execute({
@@ -269,5 +270,12 @@ describe('commands', () => {
     })
     assert.match(absent.prompts[0].text, /does not exist yet/)
     assert.match(buildShowPrompt('H.md', null), /no handoff/)
+  })
+
+  it('/handoff-show output is bounded by sentinel lines', () => {
+    const text = buildShowPrompt('notes/H.md', '# Handoff\nbody\n')
+    assert.ok(text.includes(`${SHOW_BEGIN}\n# Handoff\nbody\n\n${SHOW_END}`))
+    assert.match(text, /notes\/H\.md/)
+    assert.doesNotMatch(text, /code block/)
   })
 })

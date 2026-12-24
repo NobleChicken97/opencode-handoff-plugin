@@ -1,0 +1,11 @@
+{
+  "plugins": [
+    {
+      "package": "opencode-handoff-plugin",
+      "options": {
+        "path": ".opencode/handoff/CURRENT.md",
+        "maxChars": 8000
+      }
+    }
+  ]
+}
